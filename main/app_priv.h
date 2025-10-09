@@ -16,7 +16,7 @@
 #endif
 
 /** Default attribute values used during initialization */
-#define DEFAULT_POWER true
+#define DEFAULT_POWER false
 
 typedef void *app_driver_handle_t;
 
