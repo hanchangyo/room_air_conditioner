@@ -1,0 +1,47 @@
+# Build directories
+build/
+dist/
+*.bin
+*.elf
+*.map
+
+# ESP-IDF specific
+sdkconfig.old
+dependencies.lock
+managed_components/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+*.egg-info/
+.pytest_cache/
+
+# IDE and Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.bak
+*.orig
+*.rej
+
+# Core dumps
+core
+core.*
+
+# Flash download tools
+flash_project_args.json
