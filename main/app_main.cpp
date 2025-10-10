@@ -149,11 +149,29 @@ extern "C" void app_main()
 
     room_air_conditioner::config_t room_air_conditioner_config;
     room_air_conditioner_config.on_off.on_off = DEFAULT_POWER;
+    // Enable auto mode (which includes heating and cooling)
+    room_air_conditioner_config.thermostat.feature_flags =
+        cluster::thermostat::feature::auto_mode::get_id() |
+        cluster::thermostat::feature::heating::get_id() |
+        cluster::thermostat::feature::cooling::get_id();
+    room_air_conditioner_config.thermostat.features.heating.occupied_heating_setpoint = 2000;  // 20°C for heating
+    room_air_conditioner_config.thermostat.features.cooling.occupied_cooling_setpoint = 2600;  // 26°C for cooling
+    room_air_conditioner_config.thermostat.control_sequence_of_operation = 4;  // CoolingAndHeating (value 4)
     endpoint_t *endpoint = room_air_conditioner::create(node, &room_air_conditioner_config, ENDPOINT_FLAG_NONE, room_air_conditioner_handle);
     ABORT_APP_ON_FAILURE(endpoint != nullptr, ESP_LOGE(TAG, "Failed to create room air conditioner endpoint"));
 
     room_air_conditioner_endpoint_id = endpoint::get_id(endpoint);
     ESP_LOGI(TAG, "Room Air Conditioner created with endpoint_id %d", room_air_conditioner_endpoint_id);
+
+    /* Add Temperature Measurement cluster for temperature reading */
+    cluster::temperature_measurement::config_t temp_meas_config;
+    temp_meas_config.measured_value = 2200;  // 22°C in 0.01°C units
+    cluster_t *temp_cluster = cluster::temperature_measurement::create(endpoint, &temp_meas_config, CLUSTER_FLAG_SERVER);
+    if (temp_cluster) {
+        ESP_LOGI(TAG, "Temperature Measurement cluster added with initial value 22°C");
+    } else {
+        ESP_LOGE(TAG, "Failed to add Temperature Measurement cluster");
+    }
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
     /* Set OpenThread platform config */
