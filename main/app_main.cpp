@@ -163,6 +163,20 @@ extern "C" void app_main()
     room_air_conditioner_endpoint_id = endpoint::get_id(endpoint);
     ESP_LOGI(TAG, "Room Air Conditioner created with endpoint_id %d", room_air_conditioner_endpoint_id);
 
+    // Add fan control cluster
+    cluster::fan_control::config_t fan_control_config;
+    fan_control_config.fan_mode = 0;  // 0 = Off
+    fan_control_config.fan_mode_sequence = 2;  // 2 = OffLowMedHighAuto
+    fan_control_config.percent_setting = 50;  // 50%
+    fan_control_config.percent_current = 50;  // 50%
+
+    cluster_t *fan_control_cluster = cluster::fan_control::create(endpoint, &fan_control_config, CLUSTER_FLAG_SERVER);
+    if (fan_control_cluster) {
+        ESP_LOGI(TAG, "Fan Control cluster added with initial value 1");
+    } else {
+        ESP_LOGE(TAG, "Failed to add Fan Control cluster");
+    }
+
     /* Add Temperature Measurement cluster for temperature reading */
     cluster::temperature_measurement::config_t temp_meas_config;
     temp_meas_config.measured_value = 2200;  // 22°C in 0.01°C units
