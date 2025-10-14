@@ -13,6 +13,8 @@
 #include <esp_matter.h>
 
 #include <app_priv.h>
+#include <app_display.h>
+#include <app_scd40.h>
 #include <device.h>
 
 using namespace chip::app::Clusters;
@@ -20,6 +22,9 @@ using namespace esp_matter;
 
 static const char *TAG = "app_driver";
 extern uint16_t room_air_conditioner_endpoint_id;
+
+// Global display handle
+static app_display_handle_t s_ac_display_handle = NULL;
 
 /* Do any conversions/remapping for the actual value here */
 static esp_err_t app_driver_room_air_conditioner_set_power(led_driver_handle_t handle, esp_matter_attr_val_t *val)
@@ -94,4 +99,178 @@ app_driver_handle_t app_driver_button_init()
 
     iot_button_register_cb(handle, BUTTON_PRESS_DOWN, NULL, app_driver_button_toggle_cb, NULL);
     return (app_driver_handle_t)handle;
+}
+
+app_driver_handle_t app_driver_display_init()
+{
+    /* Initialize dual display system */
+    esp_err_t ret = app_display_init_dual();
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Display initialization failed, continuing without display");
+        return NULL;
+    }
+
+    // Get AC display handle
+    s_ac_display_handle = app_display_get_handle(DISPLAY_TYPE_AC);
+    if (s_ac_display_handle == NULL) {
+        ESP_LOGW(TAG, "AC display not available");
+    }
+
+    return s_ac_display_handle;
+}
+
+esp_err_t app_driver_display_update_ac_state(uint16_t endpoint_id)
+{
+    if (s_ac_display_handle == NULL) {
+        // Display not initialized, just return OK to avoid errors
+        return ESP_OK;
+    }
+
+    // Read AC state from Matter attributes
+    ac_display_state_t ac_state = {0};
+
+    // Set default values
+    ac_state.local_temperature = 2200;  // 22°C default
+    ac_state.cooling_setpoint = 2600;   // 26°C default
+    ac_state.heating_setpoint = 2000;   // 20°C default
+
+    // Get OnOff attribute (power state)
+    attribute_t *on_off_attr = attribute::get(endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id);
+    if (on_off_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(on_off_attr, &val) == ESP_OK) {
+            ac_state.power_on = val.val.b;
+        }
+    }
+
+    // Note: LocalTemperature is not managed by esp_matter data model
+    // It's managed directly by the Matter SDK, so we skip reading it here
+    // The display will show default or previously set temperature values
+
+    // Get Thermostat attributes
+    attribute_t *cooling_setpoint_attr = attribute::get(endpoint_id, Thermostat::Id, Thermostat::Attributes::OccupiedCoolingSetpoint::Id);
+    if (cooling_setpoint_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(cooling_setpoint_attr, &val) == ESP_OK) {
+            ac_state.cooling_setpoint = val.val.i16;
+        }
+    }
+
+    attribute_t *heating_setpoint_attr = attribute::get(endpoint_id, Thermostat::Id, Thermostat::Attributes::OccupiedHeatingSetpoint::Id);
+    if (heating_setpoint_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(heating_setpoint_attr, &val) == ESP_OK) {
+            ac_state.heating_setpoint = val.val.i16;
+        }
+    }
+
+    attribute_t *system_mode_attr = attribute::get(endpoint_id, Thermostat::Id, Thermostat::Attributes::SystemMode::Id);
+    if (system_mode_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(system_mode_attr, &val) == ESP_OK) {
+            ac_state.system_mode = val.val.u8;
+        }
+    }
+
+    // Get Fan Control attributes
+    attribute_t *fan_mode_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::FanMode::Id);
+    if (fan_mode_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(fan_mode_attr, &val) == ESP_OK) {
+            ac_state.fan_mode = val.val.u8;
+        }
+    }
+
+    attribute_t *fan_percent_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::PercentCurrent::Id);
+    if (fan_percent_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(fan_percent_attr, &val) == ESP_OK) {
+            ac_state.fan_percent = val.val.u8;
+        }
+    }
+
+    // Update display with AC state
+    return app_display_update_ac_state(s_ac_display_handle, &ac_state);
+}
+
+esp_err_t app_driver_display_update_ac_state_with_temp(uint16_t endpoint_id, int16_t local_temperature)
+{
+    if (s_ac_display_handle == NULL) {
+        // Display not initialized, just return OK to avoid errors
+        return ESP_OK;
+    }
+
+    // Read AC state from Matter attributes
+    ac_display_state_t ac_state = {0};
+
+    // Use provided temperature
+    ac_state.local_temperature = local_temperature;
+
+    // Set default values for other fields
+    ac_state.cooling_setpoint = 2600;   // 26°C default
+    ac_state.heating_setpoint = 2000;   // 20°C default
+
+    // Get OnOff attribute (power state)
+    attribute_t *on_off_attr = attribute::get(endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id);
+    if (on_off_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(on_off_attr, &val) == ESP_OK) {
+            ac_state.power_on = val.val.b;
+        }
+    }
+
+    // Get Thermostat attributes
+    attribute_t *cooling_setpoint_attr = attribute::get(endpoint_id, Thermostat::Id, Thermostat::Attributes::OccupiedCoolingSetpoint::Id);
+    if (cooling_setpoint_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(cooling_setpoint_attr, &val) == ESP_OK) {
+            ac_state.cooling_setpoint = val.val.i16;
+        }
+    }
+
+    attribute_t *heating_setpoint_attr = attribute::get(endpoint_id, Thermostat::Id, Thermostat::Attributes::OccupiedHeatingSetpoint::Id);
+    if (heating_setpoint_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(heating_setpoint_attr, &val) == ESP_OK) {
+            ac_state.heating_setpoint = val.val.i16;
+        }
+    }
+
+    attribute_t *system_mode_attr = attribute::get(endpoint_id, Thermostat::Id, Thermostat::Attributes::SystemMode::Id);
+    if (system_mode_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(system_mode_attr, &val) == ESP_OK) {
+            ac_state.system_mode = val.val.u8;
+        }
+    }
+
+    // Get Fan Control attributes
+    attribute_t *fan_mode_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::FanMode::Id);
+    if (fan_mode_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(fan_mode_attr, &val) == ESP_OK) {
+            ac_state.fan_mode = val.val.u8;
+        }
+    }
+
+    attribute_t *fan_percent_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::PercentCurrent::Id);
+    if (fan_percent_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(fan_percent_attr, &val) == ESP_OK) {
+            ac_state.fan_percent = val.val.u8;
+        }
+    }
+
+    // Update display with AC state
+    return app_display_update_ac_state(s_ac_display_handle, &ac_state);
+}
+
+esp_err_t app_driver_display_update_sensors(const scd40_measurement_t *measurement)
+{
+    if (measurement == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    // Update sensor display with SCD40 data
+    return app_display_update_sensors(measurement);
 }

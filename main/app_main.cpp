@@ -17,6 +17,8 @@
 #include <common_macros.h>
 #include <app_priv.h>
 #include <app_reset.h>
+#include <app_scd40.h>
+
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
 #include <platform/ESP32/OpenthreadLauncher.h>
 #endif
@@ -25,7 +27,16 @@
 #include <app/server/Server.h>
 
 static const char *TAG = "app_main";
+
 uint16_t room_air_conditioner_endpoint_id = 0;
+uint16_t temperature_sensor_endpoint_id = 0;
+uint16_t humidity_sensor_endpoint_id = 0;
+uint16_t co2_sensor_endpoint_id = 0;
+
+uint16_t temp_meas_cluster = 0;
+uint16_t fan_control_cluster = 0;
+
+scd40_handle_t scd40_handle = NULL;
 
 using namespace esp_matter;
 using namespace esp_matter::attribute;
@@ -33,6 +44,114 @@ using namespace esp_matter::endpoint;
 using namespace chip::app::Clusters;
 
 constexpr auto k_timeout_seconds = 300;
+
+/* Sensor reading task */
+static void sensor_reading_task(void *pvParameters)
+{
+    scd40_measurement_t measurement;
+
+    while (1) {
+        // Wait 5 seconds between readings (SCD40 measurement interval)
+        vTaskDelay(pdMS_TO_TICKS(5000));
+
+        if (scd40_handle) {
+            esp_err_t ret = scd40_read_measurement(scd40_handle, &measurement);
+            if (ret == ESP_OK) {
+                ESP_LOGI(TAG, "SCD40: CO2=%d ppm, Temp=%.1f°C, Humidity=%.1f%%",
+                         measurement.co2_ppm, measurement.temperature_c, measurement.humidity_rh);
+
+                // Update Temperature sensor attribute
+                if (temperature_sensor_endpoint_id != 0) {
+                    esp_matter_attr_val_t temp_val = esp_matter_nullable_int16((int16_t)(measurement.temperature_c * 100));
+                    attribute::update(temperature_sensor_endpoint_id,
+                                    TemperatureMeasurement::Id,
+                                    TemperatureMeasurement::Attributes::MeasuredValue::Id,
+                                    &temp_val);
+                }
+                    // update Temperature Measurement cluster attribute
+                if (temp_meas_cluster != 0) {
+                    esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+                    // Convert float temperature to int16_t (multiply by 100)
+                    val.val.i16 = static_cast<int16_t>(measurement.temperature_c * 100);
+                    // Update the attribute
+                    attribute::update(temp_meas_cluster,
+                                    TemperatureMeasurement::Id,
+                                    TemperatureMeasurement::Attributes::MeasuredValue::Id,
+                                    &val);
+                }
+
+                // Update display with AC state including temperature from SCD40
+                if (room_air_conditioner_endpoint_id != 0) {
+                    int16_t temp_value = (int16_t)(measurement.temperature_c * 100);
+                    ESP_LOGI(TAG, "LocalTemperature: %.2f°C", temp_value / 100.0f);
+
+                    // Update display with current temperature
+                    app_driver_display_update_ac_state_with_temp(room_air_conditioner_endpoint_id, temp_value);
+                }
+
+                // Update Humidity sensor attribute
+                if (humidity_sensor_endpoint_id != 0) {
+                    esp_matter_attr_val_t hum_val = esp_matter_nullable_uint16((uint16_t)(measurement.humidity_rh * 100));
+                    attribute::update(humidity_sensor_endpoint_id,
+                                    RelativeHumidityMeasurement::Id,
+                                    RelativeHumidityMeasurement::Attributes::MeasuredValue::Id,
+                                    &hum_val);
+                }
+
+                // CO2 sensor removed for testing
+
+                // Update display with sensor data
+                app_driver_display_update_sensors(&measurement);
+            } else {
+                ESP_LOGE(TAG, "Failed to read SCD40 measurement: %s", esp_err_to_name(ret));
+            }
+        } else {
+            // Provide simulated sensor data when SCD40 is not available
+            static uint32_t sim_counter = 0;
+            sim_counter++;
+
+            measurement.temperature_c = 25.0f + (sim_counter % 10) * 0.5f; // 25.0-29.5°C
+            measurement.humidity_rh = 50.0f + (sim_counter % 20) * 1.0f;   // 50-69% RH
+            measurement.co2_ppm = 400 + (sim_counter % 300);               // 400-699 ppm
+
+            ESP_LOGI(TAG, "SCD40 (Simulated): CO2=%d ppm, Temp=%.1f°C, Humidity=%.1f%%",
+                     measurement.co2_ppm, measurement.temperature_c, measurement.humidity_rh);
+
+            // Update Temperature sensor attribute
+            if (temperature_sensor_endpoint_id != 0) {
+                esp_matter_attr_val_t temp_val = esp_matter_nullable_int16((int16_t)(measurement.temperature_c * 100));
+                attribute::update(temperature_sensor_endpoint_id,
+                                TemperatureMeasurement::Id,
+                                TemperatureMeasurement::Attributes::MeasuredValue::Id,
+                                &temp_val);
+            }
+
+                    // Update display with AC state including simulated temperature
+                    if (room_air_conditioner_endpoint_id != 0) {
+                        int16_t temp_value = (int16_t)(measurement.temperature_c * 100);
+                        ESP_LOGI(TAG, "LocalTemperature (simulated): %.2f°C", temp_value / 100.0f);
+
+                        // Update display with current temperature
+                        app_driver_display_update_ac_state_with_temp(room_air_conditioner_endpoint_id, temp_value);
+                    }
+
+            // Update Humidity sensor attribute
+            if (humidity_sensor_endpoint_id != 0) {
+                esp_matter_attr_val_t hum_val = esp_matter_nullable_uint16((uint16_t)(measurement.humidity_rh * 100));
+                attribute::update(humidity_sensor_endpoint_id,
+                                RelativeHumidityMeasurement::Id,
+                                RelativeHumidityMeasurement::Attributes::MeasuredValue::Id,
+                                &hum_val);
+            }
+
+                // CO2 sensor removed for testing
+
+            // Update display with simulated sensor data
+            app_driver_display_update_sensors(&measurement);
+        }
+    }
+}
+
 
 static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
 {
@@ -140,6 +259,7 @@ extern "C" void app_main()
     /* Initialize driver */
     app_driver_handle_t room_air_conditioner_handle = app_driver_room_air_conditioner_init();
     app_driver_handle_t button_handle = app_driver_button_init();
+    app_driver_display_init();
     app_reset_button_register(button_handle);
 
     /* Create a Matter node and add the mandatory Root Node device type on endpoint 0 */
@@ -187,6 +307,30 @@ extern "C" void app_main()
         ESP_LOGE(TAG, "Failed to add Temperature Measurement cluster");
     }
 
+    /* Initialize SCD40 sensor */
+    scd40_handle = scd40_init();
+    if (scd40_handle != NULL) {
+        /* Start SCD40 periodic measurement */
+        esp_err_t scd40_ret = scd40_start_periodic_measurement(scd40_handle);
+        if (scd40_ret == ESP_OK) {
+            ESP_LOGI(TAG, "SCD40 sensor initialized and measurement started");
+        } else {
+            ESP_LOGW(TAG, "Failed to start SCD40 periodic measurement, continuing with simulated sensor data");
+            // Continue without aborting - we can still test the Matter endpoints
+        }
+    } else {
+        ESP_LOGW(TAG, "Failed to initialize SCD40 sensor, continuing with simulated sensor data");
+        // Continue without aborting - we can still test the Matter endpoints
+    }
+
+    /* Create sensor reading task */
+    xTaskCreate(sensor_reading_task, "sensor_task", 4096, NULL, 5, NULL);
+    ESP_LOGI(TAG, "Sensor reading task created");
+
+    /* Show initial AC status on display */
+    app_driver_display_update_ac_state(room_air_conditioner_endpoint_id);
+
+
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
     /* Set OpenThread platform config */
     esp_openthread_platform_config_t config = {
@@ -203,6 +347,9 @@ extern "C" void app_main()
 
     /* Starting driver with default values */
     app_driver_room_air_conditioner_set_defaults(room_air_conditioner_endpoint_id);
+
+    /* Update display with initial AC state */
+    app_driver_display_update_ac_state(room_air_conditioner_endpoint_id);
 
 #if CONFIG_ENABLE_CHIP_SHELL
     esp_matter::console::diagnostics_register_commands();

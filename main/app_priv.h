@@ -18,6 +18,19 @@
 /** Default attribute values used during initialization */
 #define DEFAULT_POWER false
 
+/* Thermostat cluster defaults */
+#define DEFAULT_LOCAL_TEMPERATURE 2200  // 22.00°C (in 0.01°C units)
+#define DEFAULT_OCCUPIED_COOLING_SETPOINT 2600  // 26.00°C
+#define DEFAULT_OCCUPIED_HEATING_SETPOINT 2000  // 20.00°C
+#define DEFAULT_SYSTEM_MODE 0  // Off mode
+#define DEFAULT_CONTROL_SEQUENCE_OF_OPERATION 4  // Cooling and Heating
+
+/* Fan Control cluster defaults */
+#define DEFAULT_FAN_MODE 0  // Off
+#define DEFAULT_FAN_MODE_SEQUENCE 2  // Low/Med/High
+#define DEFAULT_PERCENT_SETTING 50  // 50% fan speed
+#define DEFAULT_PERCENT_CURRENT 50  // 50% current fan speed
+
 typedef void *app_driver_handle_t;
 
 /** Initialize the room_air_conditioner driver
@@ -64,6 +77,73 @@ esp_err_t app_driver_attribute_update(app_driver_handle_t driver_handle, uint16_
  * @return error in case of failure.
  */
 esp_err_t app_driver_room_air_conditioner_set_defaults(uint16_t endpoint_id);
+
+/** Initialize the display driver
+ *
+ * This initializes the display driver associated with the selected board.
+ *
+ * @return Handle on success.
+ * @return NULL in case of failure.
+ */
+app_driver_handle_t app_driver_display_init();
+
+/** Update display with device info
+ *
+ * This API should be called to show device commissioning information.
+ *
+ * @param[in] commissioned Whether device is commissioned to Matter network.
+ * @param[in] endpoint_id Endpoint ID of the device.
+ *
+ * @return ESP_OK on success.
+ * @return error in case of failure.
+ */
+esp_err_t app_driver_display_show_device_info(bool commissioned, uint16_t endpoint_id);
+
+/** Update display with current AC state
+ *
+ * This API should be called to update the display with current AC status.
+ *
+ * @param[in] endpoint_id Endpoint ID of the AC device.
+ *
+ * @return ESP_OK on success.
+ * @return error in case of failure.
+ */
+esp_err_t app_driver_display_update_ac_state(uint16_t endpoint_id);
+
+/** Update display with current AC state including temperature
+ *
+ * This API should be called to update the display with current AC status and local temperature.
+ *
+ * @param[in] endpoint_id Endpoint ID of the AC device.
+ * @param[in] local_temperature Local temperature in 0.01°C units (e.g., 2500 = 25.00°C)
+ *
+ * @return ESP_OK on success.
+ * @return error in case of failure.
+ */
+esp_err_t app_driver_display_update_ac_state_with_temp(uint16_t endpoint_id, int16_t local_temperature);
+
+/** Flip display orientation
+ *
+ * This API can be called to flip the display upside down (180 degrees).
+ *
+ * @param[in] flip true to flip display upside down, false for normal orientation
+ *
+ * @return ESP_OK on success.
+ * @return error in case of failure.
+ */
+esp_err_t app_driver_display_set_flip(bool flip);
+
+/** Update display with sensor data
+ *
+ * This API can be called to update the display with sensor readings from SCD40.
+ *
+ * @param[in] measurement Pointer to SCD40 measurement data
+ *
+ * @return ESP_OK on success.
+ * @return error in case of failure.
+ */
+#include <app_scd40.h>  // Include for scd40_measurement_t
+esp_err_t app_driver_display_update_sensors(const scd40_measurement_t *measurement);
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
 #define ESP_OPENTHREAD_DEFAULT_RADIO_CONFIG()                                           \
