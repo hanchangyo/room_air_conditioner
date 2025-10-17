@@ -50,25 +50,18 @@ static void sensor_reading_task(void *pvParameters)
 {
     scd40_measurement_t measurement;
 
-    while (1) {
+    while (true) {
         // Wait 5 seconds between readings (SCD40 measurement interval)
         vTaskDelay(pdMS_TO_TICKS(5000));
 
         if (scd40_handle) {
             esp_err_t ret = scd40_read_measurement(scd40_handle, &measurement);
             if (ret == ESP_OK) {
+
                 ESP_LOGI(TAG, "SCD40: CO2=%d ppm, Temp=%.1f°C, Humidity=%.1f%%",
                          measurement.co2_ppm, measurement.temperature_c, measurement.humidity_rh);
 
-                // Update Temperature sensor attribute
-                if (temperature_sensor_endpoint_id != 0) {
-                    esp_matter_attr_val_t temp_val = esp_matter_nullable_int16((int16_t)(measurement.temperature_c * 100));
-                    attribute::update(temperature_sensor_endpoint_id,
-                                    TemperatureMeasurement::Id,
-                                    TemperatureMeasurement::Attributes::MeasuredValue::Id,
-                                    &temp_val);
-                }
-                    // update Temperature Measurement cluster attribute
+                // Update Temperature Measurement cluster on AC endpoint
                 if (temp_meas_cluster != 0) {
                     esp_matter_attr_val_t val = esp_matter_invalid(NULL);
                     // Convert float temperature to int16_t (multiply by 100)
@@ -80,13 +73,13 @@ static void sensor_reading_task(void *pvParameters)
                                     &val);
                 }
 
-                // Update display with AC state including temperature from SCD40
-                if (room_air_conditioner_endpoint_id != 0) {
-                    int16_t temp_value = (int16_t)(measurement.temperature_c * 100);
-                    ESP_LOGI(TAG, "LocalTemperature: %.2f°C", temp_value / 100.0f);
-
-                    // Update display with current temperature
-                    app_driver_display_update_ac_state_with_temp(room_air_conditioner_endpoint_id, temp_value);
+                // Update Temperature Measurement cluster on Temperature Sensor endpoint
+                if (temperature_sensor_endpoint_id != 0) {
+                    esp_matter_attr_val_t temp_val = esp_matter_nullable_int16((int16_t)(measurement.temperature_c * 100));
+                    attribute::update(temperature_sensor_endpoint_id,
+                                    TemperatureMeasurement::Id,
+                                    TemperatureMeasurement::Attributes::MeasuredValue::Id,
+                                    &temp_val);
                 }
 
                 // Update Humidity sensor attribute
@@ -98,9 +91,16 @@ static void sensor_reading_task(void *pvParameters)
                                     &hum_val);
                 }
 
-                // CO2 sensor removed for testing
+                // Update display with AC state including temperature from SCD40
+                if (room_air_conditioner_endpoint_id != 0) {
+                    int16_t temp_value = (int16_t)(measurement.temperature_c * 100);
+                    ESP_LOGI(TAG, "LocalTemperature: %.2f°C", temp_value / 100.0f);
 
-                // Update display with sensor data
+                    // Update display with current temperature
+                    app_driver_display_update_ac_state_with_temp(room_air_conditioner_endpoint_id, temp_value);
+                }
+
+                // Update display with SCD40 sensor data
                 app_driver_display_update_sensors(&measurement);
             } else {
                 ESP_LOGE(TAG, "Failed to read SCD40 measurement: %s", esp_err_to_name(ret));
@@ -274,9 +274,11 @@ extern "C" void app_main()
         cluster::thermostat::feature::auto_mode::get_id() |
         cluster::thermostat::feature::heating::get_id() |
         cluster::thermostat::feature::cooling::get_id();
-    room_air_conditioner_config.thermostat.features.heating.occupied_heating_setpoint = 2000;  // 20°C for heating
-    room_air_conditioner_config.thermostat.features.cooling.occupied_cooling_setpoint = 2600;  // 26°C for cooling
-    room_air_conditioner_config.thermostat.control_sequence_of_operation = 4;  // CoolingAndHeating (value 4)
+
+    room_air_conditioner_config.thermostat.features.heating.occupied_heating_setpoint = DEFAULT_OCCUPIED_HEATING_SETPOINT; // 20°C for heating
+    room_air_conditioner_config.thermostat.features.cooling.occupied_cooling_setpoint = DEFAULT_OCCUPIED_COOLING_SETPOINT;  // 26°C for cooling
+    room_air_conditioner_config.thermostat.control_sequence_of_operation = DEFAULT_CONTROL_SEQUENCE_OF_OPERATION;  // CoolingAndHeating (value 4)
+    room_air_conditioner_config.thermostat.system_mode = DEFAULT_SYSTEM_MODE;  // Off (value 0)
     endpoint_t *endpoint = room_air_conditioner::create(node, &room_air_conditioner_config, ENDPOINT_FLAG_NONE, room_air_conditioner_handle);
     ABORT_APP_ON_FAILURE(endpoint != nullptr, ESP_LOGE(TAG, "Failed to create room air conditioner endpoint"));
 
