@@ -31,6 +31,10 @@
 #define DEFAULT_PERCENT_SETTING 50  // 50% fan speed
 #define DEFAULT_PERCENT_CURRENT 50  // 50% current fan speed
 
+/* LED configuration for identification */
+#define IDENTIFY_LED_GPIO GPIO_NUM_15  // Xiao ESP32C6 user LED
+#define IDENTIFY_BLINK_PERIOD_MS 500   // Blink period in milliseconds
+
 typedef void *app_driver_handle_t;
 
 /** Initialize the room_air_conditioner driver

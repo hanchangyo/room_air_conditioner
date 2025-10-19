@@ -19,6 +19,11 @@
 #include <app_reset.h>
 #include <app_scd40.h>
 
+#include <driver/gpio.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/timers.h>
+
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
 #include <platform/ESP32/OpenthreadLauncher.h>
 #endif
@@ -37,6 +42,10 @@ uint16_t temp_meas_cluster = 0;
 uint16_t fan_control_cluster = 0;
 
 scd40_handle_t scd40_handle = NULL;
+
+// LED identification state
+static TimerHandle_t identify_led_timer = NULL;
+static bool identify_led_state = false;
 
 using namespace esp_matter;
 using namespace esp_matter::attribute;
@@ -152,6 +161,66 @@ static void sensor_reading_task(void *pvParameters)
     }
 }
 
+/* LED identification timer callback */
+static void identify_led_timer_callback(TimerHandle_t xTimer)
+{
+    // Toggle LED state
+    identify_led_state = !identify_led_state;
+    gpio_set_level(IDENTIFY_LED_GPIO, identify_led_state ? 1 : 0);
+}
+
+/* Initialize identification LED */
+static void identify_led_init(void)
+{
+    // Configure GPIO for LED
+    gpio_config_t io_conf = {};
+    io_conf.intr_type = GPIO_INTR_DISABLE;
+    io_conf.mode = GPIO_MODE_OUTPUT;
+    io_conf.pin_bit_mask = (1ULL << IDENTIFY_LED_GPIO);
+    io_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    io_conf.pull_up_en = GPIO_PULLUP_DISABLE;
+    gpio_config(&io_conf);
+
+    // Set LED to off initially
+    gpio_set_level(IDENTIFY_LED_GPIO, 0);
+    identify_led_state = false;
+
+    // Create timer for LED blinking
+    identify_led_timer = xTimerCreate(
+        "IdentifyLED",                          // Timer name
+        pdMS_TO_TICKS(IDENTIFY_BLINK_PERIOD_MS), // Timer period
+        pdTRUE,                                  // Auto-reload
+        NULL,                                    // Timer ID (not used)
+        identify_led_timer_callback              // Callback function
+    );
+
+    if (identify_led_timer == NULL) {
+        ESP_LOGE(TAG, "Failed to create identification LED timer");
+    } else {
+        ESP_LOGI(TAG, "Identification LED initialized on GPIO %d", IDENTIFY_LED_GPIO);
+    }
+}
+
+/* Start LED identification */
+static void identify_led_start(void)
+{
+    if (identify_led_timer != NULL) {
+        ESP_LOGI(TAG, "Starting LED identification");
+        xTimerStart(identify_led_timer, 0);
+    }
+}
+
+/* Stop LED identification */
+static void identify_led_stop(void)
+{
+    if (identify_led_timer != NULL) {
+        ESP_LOGI(TAG, "Stopping LED identification");
+        xTimerStop(identify_led_timer, 0);
+        // Turn off LED
+        gpio_set_level(IDENTIFY_LED_GPIO, 0);
+        identify_led_state = false;
+    }
+}
 
 static void app_event_cb(const ChipDeviceEvent *event, intptr_t arg)
 {
@@ -229,6 +298,31 @@ static esp_err_t app_identification_cb(identification::callback_type_t type, uin
                                        uint8_t effect_variant, void *priv_data)
 {
     ESP_LOGI(TAG, "Identification callback: type: %u, effect: %u, variant: %u", type, effect_id, effect_variant);
+
+    switch (type) {
+        case identification::callback_type_t::START:
+            ESP_LOGI(TAG, "Identification started for endpoint %d", endpoint_id);
+            identify_led_start();
+            break;
+
+        case identification::callback_type_t::STOP:
+            ESP_LOGI(TAG, "Identification stopped for endpoint %d", endpoint_id);
+            identify_led_stop();
+            break;
+
+        case identification::callback_type_t::EFFECT:
+            ESP_LOGI(TAG, "Identification effect %d (variant %d) triggered for endpoint %d",
+                     effect_id, effect_variant, endpoint_id);
+            // For effects, blink the LED for a specific duration based on the effect
+            // You can customize this based on different effect_id values
+            identify_led_start();
+            break;
+
+        default:
+            ESP_LOGW(TAG, "Unknown identification callback type: %u", type);
+            break;
+    }
+
     return ESP_OK;
 }
 
@@ -255,6 +349,9 @@ extern "C" void app_main()
 
     /* Initialize the ESP NVS layer */
     nvs_flash_init();
+
+    /* Initialize identification LED */
+    identify_led_init();
 
     /* Initialize driver */
     app_driver_handle_t room_air_conditioner_handle = app_driver_room_air_conditioner_init();
