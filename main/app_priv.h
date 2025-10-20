@@ -22,7 +22,7 @@
 #define DEFAULT_LOCAL_TEMPERATURE 2200  // 22.00°C (in 0.01°C units)
 #define DEFAULT_OCCUPIED_COOLING_SETPOINT 2600  // 26.00°C
 #define DEFAULT_OCCUPIED_HEATING_SETPOINT 2000  // 20.00°C
-#define DEFAULT_SYSTEM_MODE 0  // Off mode
+#define DEFAULT_SYSTEM_MODE 3  // Cooling mode
 #define DEFAULT_CONTROL_SEQUENCE_OF_OPERATION 4  // Cooling and Heating
 
 /* Fan Control cluster defaults */
@@ -34,6 +34,18 @@
 /* LED configuration for identification */
 #define IDENTIFY_LED_GPIO GPIO_NUM_15  // Xiao ESP32C6 user LED
 #define IDENTIFY_BLINK_PERIOD_MS 500   // Blink period in milliseconds
+
+/* Button GPIO configuration */
+#define BUTTON_GPIO_ON_OFF GPIO_NUM_21     // On/Off toggle button
+#define BUTTON_GPIO_COOL_MODE GPIO_NUM_0   // Cooling mode button
+#define BUTTON_GPIO_HEAT_MODE GPIO_NUM_2   // Heating mode button
+#define BUTTON_GPIO_AUTO_MODE GPIO_NUM_16   // Auto mode button
+
+/* Thermostat System Mode values (from Matter Thermostat cluster spec) */
+#define THERMOSTAT_SYSTEM_MODE_OFF 0
+#define THERMOSTAT_SYSTEM_MODE_AUTO 1
+#define THERMOSTAT_SYSTEM_MODE_COOL 3
+#define THERMOSTAT_SYSTEM_MODE_HEAT 4
 
 typedef void *app_driver_handle_t;
 

@@ -32,20 +32,88 @@ static esp_err_t app_driver_room_air_conditioner_set_power(led_driver_handle_t h
     return led_driver_set_power(handle, val->val.b);
 }
 
-static void app_driver_button_toggle_cb(void *arg, void *data)
+/* Button callback for On/Off toggle (GPIO 16) */
+static void app_driver_button_onoff_toggle_cb(void *arg, void *data)
 {
-    ESP_LOGI(TAG, "Toggle button pressed");
+    ESP_LOGI(TAG, "On/Off toggle button pressed (GPIO %d)", BUTTON_GPIO_ON_OFF);
     uint16_t endpoint_id = room_air_conditioner_endpoint_id;
     uint32_t cluster_id = OnOff::Id;
     uint32_t attribute_id = OnOff::Attributes::OnOff::Id;
 
     attribute_t *attribute = attribute::get(endpoint_id, cluster_id, attribute_id);
+    if (attribute == NULL) {
+        ESP_LOGE(TAG, "Failed to get OnOff attribute");
+        return;
+    }
 
     esp_matter_attr_val_t val = esp_matter_invalid(NULL);
     attribute::get_val(attribute, &val);
     val.val.b = !val.val.b;
     attribute::update(endpoint_id, cluster_id, attribute_id, &val);
+
+    ESP_LOGI(TAG, "AC power toggled to: %s", val.val.b ? "ON" : "OFF");
 }
+
+/* Button callback for Cooling mode (GPIO 0) */
+static void app_driver_button_cool_mode_cb(void *arg, void *data)
+{
+    ESP_LOGI(TAG, "Cool mode button pressed (GPIO %d)", BUTTON_GPIO_COOL_MODE);
+    uint16_t endpoint_id = room_air_conditioner_endpoint_id;
+    uint32_t cluster_id = Thermostat::Id;
+    uint32_t attribute_id = Thermostat::Attributes::SystemMode::Id;
+
+    attribute_t *attribute = attribute::get(endpoint_id, cluster_id, attribute_id);
+    if (attribute == NULL) {
+        ESP_LOGE(TAG, "Failed to get SystemMode attribute");
+        return;
+    }
+
+    esp_matter_attr_val_t val = esp_matter_enum8(THERMOSTAT_SYSTEM_MODE_COOL);
+    attribute::update(endpoint_id, cluster_id, attribute_id, &val);
+
+    ESP_LOGI(TAG, "System mode set to COOL");
+}
+
+/* Button callback for Heating mode (GPIO 2) */
+static void app_driver_button_heat_mode_cb(void *arg, void *data)
+{
+    ESP_LOGI(TAG, "Heat mode button pressed (GPIO %d)", BUTTON_GPIO_HEAT_MODE);
+    uint16_t endpoint_id = room_air_conditioner_endpoint_id;
+    uint32_t cluster_id = Thermostat::Id;
+    uint32_t attribute_id = Thermostat::Attributes::SystemMode::Id;
+
+    attribute_t *attribute = attribute::get(endpoint_id, cluster_id, attribute_id);
+    if (attribute == NULL) {
+        ESP_LOGE(TAG, "Failed to get SystemMode attribute");
+        return;
+    }
+
+    esp_matter_attr_val_t val = esp_matter_enum8(THERMOSTAT_SYSTEM_MODE_HEAT);
+    attribute::update(endpoint_id, cluster_id, attribute_id, &val);
+
+    ESP_LOGI(TAG, "System mode set to HEAT");
+}
+
+/* Button callback for Auto mode (GPIO 19) */
+static void app_driver_button_auto_mode_cb(void *arg, void *data)
+{
+    ESP_LOGI(TAG, "Auto mode button pressed (GPIO %d)", BUTTON_GPIO_AUTO_MODE);
+    uint16_t endpoint_id = room_air_conditioner_endpoint_id;
+    uint32_t cluster_id = Thermostat::Id;
+    uint32_t attribute_id = Thermostat::Attributes::SystemMode::Id;
+
+    attribute_t *attribute = attribute::get(endpoint_id, cluster_id, attribute_id);
+    if (attribute == NULL) {
+        ESP_LOGE(TAG, "Failed to get SystemMode attribute");
+        return;
+    }
+
+    esp_matter_attr_val_t val = esp_matter_enum8(THERMOSTAT_SYSTEM_MODE_AUTO);
+    attribute::update(endpoint_id, cluster_id, attribute_id, &val);
+
+    ESP_LOGI(TAG, "System mode set to AUTO");
+}
+
 
 esp_err_t app_driver_attribute_update(app_driver_handle_t driver_handle, uint16_t endpoint_id, uint32_t cluster_id,
                                       uint32_t attribute_id, esp_matter_attr_val_t *val)
@@ -87,18 +155,60 @@ app_driver_handle_t app_driver_room_air_conditioner_init()
 
 app_driver_handle_t app_driver_button_init()
 {
-    /* Initialize button */
-    button_handle_t handle = NULL;
-    const button_config_t btn_cfg = {0};
-    const button_gpio_config_t btn_gpio_cfg = button_driver_get_config();
+    button_handle_t handle_onoff = NULL;
+    button_handle_t handle_cool = NULL;
+    button_handle_t handle_heat = NULL;
+    button_handle_t handle_auto = NULL;
 
-    if (iot_button_new_gpio_device(&btn_cfg, &btn_gpio_cfg, &handle) != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create button device");
-        return NULL;
+    const button_config_t btn_cfg = {0};
+
+    // Initialize On/Off toggle button (GPIO 21)
+    button_gpio_config_t btn_gpio_cfg_onoff = button_driver_get_config();
+    btn_gpio_cfg_onoff.gpio_num = BUTTON_GPIO_ON_OFF;
+
+    if (iot_button_new_gpio_device(&btn_cfg, &btn_gpio_cfg_onoff, &handle_onoff) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to create On/Off button device (GPIO %d)", BUTTON_GPIO_ON_OFF);
+    } else {
+        iot_button_register_cb(handle_onoff, BUTTON_PRESS_DOWN, NULL, app_driver_button_onoff_toggle_cb, NULL);
+        ESP_LOGI(TAG, "On/Off toggle button initialized on GPIO %d", BUTTON_GPIO_ON_OFF);
     }
 
-    iot_button_register_cb(handle, BUTTON_PRESS_DOWN, NULL, app_driver_button_toggle_cb, NULL);
-    return (app_driver_handle_t)handle;
+    // Initialize Cool mode button (GPIO 0)
+    button_gpio_config_t btn_gpio_cfg_cool = button_driver_get_config();
+    btn_gpio_cfg_cool.gpio_num = BUTTON_GPIO_COOL_MODE;
+
+    if (iot_button_new_gpio_device(&btn_cfg, &btn_gpio_cfg_cool, &handle_cool) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to create Cool mode button device (GPIO %d)", BUTTON_GPIO_COOL_MODE);
+    } else {
+        iot_button_register_cb(handle_cool, BUTTON_PRESS_DOWN, NULL, app_driver_button_cool_mode_cb, NULL);
+        ESP_LOGI(TAG, "Cool mode button initialized on GPIO %d", BUTTON_GPIO_COOL_MODE);
+    }
+
+    // Initialize Heat mode button (GPIO 2)
+    button_gpio_config_t btn_gpio_cfg_heat = button_driver_get_config();
+    btn_gpio_cfg_heat.gpio_num = BUTTON_GPIO_HEAT_MODE;
+
+    if (iot_button_new_gpio_device(&btn_cfg, &btn_gpio_cfg_heat, &handle_heat) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to create Heat mode button device (GPIO %d)", BUTTON_GPIO_HEAT_MODE);
+    } else {
+        iot_button_register_cb(handle_heat, BUTTON_PRESS_DOWN, NULL, app_driver_button_heat_mode_cb, NULL);
+        ESP_LOGI(TAG, "Heat mode button initialized on GPIO %d", BUTTON_GPIO_HEAT_MODE);
+    }
+
+    // Initialize Auto mode button (GPIO 16)
+    button_gpio_config_t btn_gpio_cfg_auto = button_driver_get_config();
+    btn_gpio_cfg_auto.gpio_num = BUTTON_GPIO_AUTO_MODE;
+
+    if (iot_button_new_gpio_device(&btn_cfg, &btn_gpio_cfg_auto, &handle_auto) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to create Auto mode button device (GPIO %d)", BUTTON_GPIO_AUTO_MODE);
+    } else {
+        iot_button_register_cb(handle_auto, BUTTON_PRESS_DOWN, NULL, app_driver_button_auto_mode_cb, NULL);
+        ESP_LOGI(TAG, "Auto mode button initialized on GPIO %d", BUTTON_GPIO_AUTO_MODE);
+    }
+
+    // Return the first button handle (for compatibility with reset button registration)
+    // The reset button registration will use the On/Off button
+    return (app_driver_handle_t)handle_onoff;
 }
 
 app_driver_handle_t app_driver_display_init()
