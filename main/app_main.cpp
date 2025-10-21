@@ -411,6 +411,14 @@ extern "C" void app_main()
     room_air_conditioner_endpoint_id = endpoint::get_id(endpoint);
     ESP_LOGI(TAG, "Room Air Conditioner created with endpoint_id %d", room_air_conditioner_endpoint_id);
 
+    // Add LocalTemperatureCalibration attribute to Thermostat cluster
+    cluster_t *thermostat_cluster = cluster::get(endpoint, Thermostat::Id);
+    if (thermostat_cluster) {
+        // Set calibration to +1.0°C (value 10 = 1.0°C in 0.1°C units)
+        cluster::thermostat::attribute::create_local_temperature_calibration(thermostat_cluster, 10);
+        ESP_LOGI(TAG, "LocalTemperatureCalibration set to +1.0°C");
+    }
+
     // Add fan control cluster
     cluster::fan_control::config_t fan_control_config;
     fan_control_config.fan_mode = 0;  // 0 = Off
