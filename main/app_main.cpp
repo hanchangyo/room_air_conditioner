@@ -405,14 +405,14 @@ extern "C" void app_main()
     room_air_conditioner_config.thermostat.features.cooling.occupied_cooling_setpoint = DEFAULT_OCCUPIED_COOLING_SETPOINT;  // 26°C for cooling
     room_air_conditioner_config.thermostat.control_sequence_of_operation = DEFAULT_CONTROL_SEQUENCE_OF_OPERATION;  // CoolingAndHeating (value 4)
     room_air_conditioner_config.thermostat.system_mode = DEFAULT_SYSTEM_MODE;  // Off (value 0)
-    endpoint_t *endpoint = room_air_conditioner::create(node, &room_air_conditioner_config, ENDPOINT_FLAG_NONE, room_air_conditioner_handle);
-    ABORT_APP_ON_FAILURE(endpoint != nullptr, ESP_LOGE(TAG, "Failed to create room air conditioner endpoint"));
+    endpoint_t *ac_endpoint = room_air_conditioner::create(node, &room_air_conditioner_config, ENDPOINT_FLAG_NONE, room_air_conditioner_handle);
+    ABORT_APP_ON_FAILURE(ac_endpoint != nullptr, ESP_LOGE(TAG, "Failed to create room air conditioner endpoint"));
 
-    room_air_conditioner_endpoint_id = endpoint::get_id(endpoint);
+    room_air_conditioner_endpoint_id = endpoint::get_id(ac_endpoint);
     ESP_LOGI(TAG, "Room Air Conditioner created with endpoint_id %d", room_air_conditioner_endpoint_id);
 
     // Add LocalTemperatureCalibration attribute to Thermostat cluster
-    cluster_t *thermostat_cluster = cluster::get(endpoint, Thermostat::Id);
+    cluster_t *thermostat_cluster = cluster::get(ac_endpoint, Thermostat::Id);
     if (thermostat_cluster) {
         // Set calibration to +1.0°C (value 10 = 1.0°C in 0.1°C units)
         cluster::thermostat::attribute::create_local_temperature_calibration(thermostat_cluster, 10);
@@ -426,7 +426,7 @@ extern "C" void app_main()
     fan_control_config.percent_setting = 50;  // 50%
     fan_control_config.percent_current = 50;  // 50%
 
-    cluster_t *fan_control_cluster = cluster::fan_control::create(endpoint, &fan_control_config, CLUSTER_FLAG_SERVER);
+    cluster_t *fan_control_cluster = cluster::fan_control::create(ac_endpoint, &fan_control_config, CLUSTER_FLAG_SERVER);
     if (fan_control_cluster) {
         ESP_LOGI(TAG, "Fan Control cluster added with initial value 1");
     } else {
@@ -436,7 +436,7 @@ extern "C" void app_main()
     /* Add Temperature Measurement cluster for temperature reading */
     cluster::temperature_measurement::config_t temp_meas_config;
     temp_meas_config.measured_value = DEFAULT_LOCAL_TEMPERATURE;  // 22°C in 0.01°C units
-    cluster_t *temp_meas_cluster = cluster::temperature_measurement::create(endpoint, &temp_meas_config, CLUSTER_FLAG_SERVER);
+    cluster_t *temp_meas_cluster = cluster::temperature_measurement::create(ac_endpoint, &temp_meas_config, CLUSTER_FLAG_SERVER);
     if (temp_meas_cluster) {
         ESP_LOGI(TAG, "Temperature Measurement cluster added with initial value %d°C", DEFAULT_LOCAL_TEMPERATURE / 100.0f);
     } else {
@@ -446,7 +446,7 @@ extern "C" void app_main()
     /* Add Relative Humidity Measurement cluster for humidity reading */
     cluster::relative_humidity_measurement::config_t hum_meas_config;
     hum_meas_config.measured_value = DEFAULT_RELATIVE_HUMIDITY;  // 50% in 0.01% units
-    cluster_t *hum_meas_cluster = cluster::relative_humidity_measurement::create(endpoint, &hum_meas_config, CLUSTER_FLAG_SERVER);
+    cluster_t *hum_meas_cluster = cluster::relative_humidity_measurement::create(ac_endpoint, &hum_meas_config, CLUSTER_FLAG_SERVER);
     if (hum_meas_cluster) {
         ESP_LOGI(TAG, "Relative Humidity Measurement cluster added with initial value %d%%", DEFAULT_RELATIVE_HUMIDITY / 100.0f);
     } else {
