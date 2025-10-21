@@ -162,7 +162,7 @@ app_driver_handle_t app_driver_button_init()
 
     const button_config_t btn_cfg = {0};
 
-    // Initialize On/Off toggle button (GPIO 21)
+    // Initialize On/Off toggle button
     button_gpio_config_t btn_gpio_cfg_onoff = button_driver_get_config();
     btn_gpio_cfg_onoff.gpio_num = BUTTON_GPIO_ON_OFF;
 
@@ -173,7 +173,7 @@ app_driver_handle_t app_driver_button_init()
         ESP_LOGI(TAG, "On/Off toggle button initialized on GPIO %d", BUTTON_GPIO_ON_OFF);
     }
 
-    // Initialize Cool mode button (GPIO 0)
+    // Initialize Cool mode button
     button_gpio_config_t btn_gpio_cfg_cool = button_driver_get_config();
     btn_gpio_cfg_cool.gpio_num = BUTTON_GPIO_COOL_MODE;
 
@@ -184,7 +184,7 @@ app_driver_handle_t app_driver_button_init()
         ESP_LOGI(TAG, "Cool mode button initialized on GPIO %d", BUTTON_GPIO_COOL_MODE);
     }
 
-    // Initialize Heat mode button (GPIO 2)
+    // Initialize Heat mode button
     button_gpio_config_t btn_gpio_cfg_heat = button_driver_get_config();
     btn_gpio_cfg_heat.gpio_num = BUTTON_GPIO_HEAT_MODE;
 
@@ -195,7 +195,7 @@ app_driver_handle_t app_driver_button_init()
         ESP_LOGI(TAG, "Heat mode button initialized on GPIO %d", BUTTON_GPIO_HEAT_MODE);
     }
 
-    // Initialize Auto mode button (GPIO 16)
+    // Initialize Auto mode button
     button_gpio_config_t btn_gpio_cfg_auto = button_driver_get_config();
     btn_gpio_cfg_auto.gpio_num = BUTTON_GPIO_AUTO_MODE;
 
