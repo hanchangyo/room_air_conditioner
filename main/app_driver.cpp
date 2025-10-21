@@ -32,7 +32,7 @@ static esp_err_t app_driver_room_air_conditioner_set_power(led_driver_handle_t h
     return led_driver_set_power(handle, val->val.b);
 }
 
-/* Button callback for On/Off toggle (GPIO 16) */
+/* Button callback for On/Off toggle */
 static void app_driver_button_onoff_toggle_cb(void *arg, void *data)
 {
     ESP_LOGI(TAG, "On/Off toggle button pressed (GPIO %d)", BUTTON_GPIO_ON_OFF);
@@ -52,9 +52,12 @@ static void app_driver_button_onoff_toggle_cb(void *arg, void *data)
     attribute::update(endpoint_id, cluster_id, attribute_id, &val);
 
     ESP_LOGI(TAG, "AC power toggled to: %s", val.val.b ? "ON" : "OFF");
+
+    // Update display to reflect the new state
+    app_driver_display_update_ac_state(endpoint_id);
 }
 
-/* Button callback for Cooling mode (GPIO 0) */
+/* Button callback for Cooling mode */
 static void app_driver_button_cool_mode_cb(void *arg, void *data)
 {
     ESP_LOGI(TAG, "Cool mode button pressed (GPIO %d)", BUTTON_GPIO_COOL_MODE);
@@ -72,9 +75,12 @@ static void app_driver_button_cool_mode_cb(void *arg, void *data)
     attribute::update(endpoint_id, cluster_id, attribute_id, &val);
 
     ESP_LOGI(TAG, "System mode set to COOL");
+
+    // Update display to reflect the new system mode
+    app_driver_display_update_ac_state(endpoint_id);
 }
 
-/* Button callback for Heating mode (GPIO 2) */
+/* Button callback for Heating mode */
 static void app_driver_button_heat_mode_cb(void *arg, void *data)
 {
     ESP_LOGI(TAG, "Heat mode button pressed (GPIO %d)", BUTTON_GPIO_HEAT_MODE);
@@ -92,9 +98,12 @@ static void app_driver_button_heat_mode_cb(void *arg, void *data)
     attribute::update(endpoint_id, cluster_id, attribute_id, &val);
 
     ESP_LOGI(TAG, "System mode set to HEAT");
+
+    // Update display to reflect the new system mode
+    app_driver_display_update_ac_state(endpoint_id);
 }
 
-/* Button callback for Auto mode (GPIO 19) */
+/* Button callback for Auto mode */
 static void app_driver_button_auto_mode_cb(void *arg, void *data)
 {
     ESP_LOGI(TAG, "Auto mode button pressed (GPIO %d)", BUTTON_GPIO_AUTO_MODE);
@@ -112,6 +121,9 @@ static void app_driver_button_auto_mode_cb(void *arg, void *data)
     attribute::update(endpoint_id, cluster_id, attribute_id, &val);
 
     ESP_LOGI(TAG, "System mode set to AUTO");
+
+    // Update display to reflect the new system mode
+    app_driver_display_update_ac_state(endpoint_id);
 }
 
 
