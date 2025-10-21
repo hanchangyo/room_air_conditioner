@@ -47,6 +47,9 @@
 #define THERMOSTAT_SYSTEM_MODE_COOL 3
 #define THERMOSTAT_SYSTEM_MODE_HEAT 4
 
+/* Relative Humidity Measurement cluster defaults */
+#define DEFAULT_RELATIVE_HUMIDITY 5000  // 50% in 0.01% units
+
 typedef void *app_driver_handle_t;
 
 /** Initialize the room_air_conditioner driver

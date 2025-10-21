@@ -252,9 +252,9 @@ esp_err_t app_driver_display_update_ac_state(uint16_t endpoint_id)
     ac_display_state_t ac_state = {0};
 
     // Set default values
-    ac_state.local_temperature = 2200;  // 22°C default
-    ac_state.cooling_setpoint = 2600;   // 26°C default
-    ac_state.heating_setpoint = 2000;   // 20°C default
+    ac_state.local_temperature = DEFAULT_LOCAL_TEMPERATURE;  // 22°C default
+    ac_state.cooling_setpoint = DEFAULT_OCCUPIED_COOLING_SETPOINT;   // 26°C default
+    ac_state.heating_setpoint = DEFAULT_OCCUPIED_HEATING_SETPOINT;   // 20°C default
 
     // Get OnOff attribute (power state)
     attribute_t *on_off_attr = attribute::get(endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id);
@@ -265,9 +265,14 @@ esp_err_t app_driver_display_update_ac_state(uint16_t endpoint_id)
         }
     }
 
-    // Note: LocalTemperature is not managed by esp_matter data model
-    // It's managed directly by the Matter SDK, so we skip reading it here
-    // The display will show default or previously set temperature values
+    // Get Temperature Measurement attribute
+    attribute_t *temp_meas_attr = attribute::get(endpoint_id, TemperatureMeasurement::Id, TemperatureMeasurement::Attributes::MeasuredValue::Id);
+    if (temp_meas_attr) {
+        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+        if (attribute::get_val(temp_meas_attr, &val) == ESP_OK) {
+            ac_state.local_temperature = val.val.i16;
+        }
+    }
 
     // Get Thermostat attributes
     attribute_t *cooling_setpoint_attr = attribute::get(endpoint_id, Thermostat::Id, Thermostat::Attributes::OccupiedCoolingSetpoint::Id);
@@ -329,8 +334,8 @@ esp_err_t app_driver_display_update_ac_state_with_temp(uint16_t endpoint_id, int
     ac_state.local_temperature = local_temperature;
 
     // Set default values for other fields
-    ac_state.cooling_setpoint = 2600;   // 26°C default
-    ac_state.heating_setpoint = 2000;   // 20°C default
+    ac_state.cooling_setpoint = DEFAULT_OCCUPIED_COOLING_SETPOINT;   // 26°C default
+    ac_state.heating_setpoint = DEFAULT_OCCUPIED_HEATING_SETPOINT;   // 20°C default
 
     // Get OnOff attribute (power state)
     attribute_t *on_off_attr = attribute::get(endpoint_id, OnOff::Id, OnOff::Attributes::OnOff::Id);

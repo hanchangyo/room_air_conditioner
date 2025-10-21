@@ -39,7 +39,7 @@ uint16_t humidity_sensor_endpoint_id = 0;
 uint16_t co2_sensor_endpoint_id = 0;
 
 uint16_t temp_meas_cluster = 0;
-uint16_t fan_control_cluster = 0;
+uint16_t hum_meas_cluster = 0;
 
 scd40_handle_t scd40_handle = NULL;
 
@@ -67,19 +67,51 @@ static void sensor_reading_task(void *pvParameters)
             esp_err_t ret = scd40_read_measurement(scd40_handle, &measurement);
             if (ret == ESP_OK) {
 
-                ESP_LOGI(TAG, "SCD40: CO2=%d ppm, Temp=%.1f°C, Humidity=%.1f%%",
-                         measurement.co2_ppm, measurement.temperature_c, measurement.humidity_rh);
+                ESP_LOGI(TAG, "SCD40: Temp=%.1f°C, Humidity=%.1f%%, CO2=%d ppm",
+                         measurement.temperature_c, measurement.humidity_rh, measurement.co2_ppm);
 
-                // Update Temperature Measurement cluster on AC endpoint
-                if (temp_meas_cluster != 0) {
-                    esp_matter_attr_val_t val = esp_matter_invalid(NULL);
-                    // Convert float temperature to int16_t (multiply by 100)
-                    val.val.i16 = static_cast<int16_t>(measurement.temperature_c * 100);
-                    // Update the attribute
-                    attribute::update(temp_meas_cluster,
-                                    TemperatureMeasurement::Id,
-                                    TemperatureMeasurement::Attributes::MeasuredValue::Id,
-                                    &val);
+                // Update Temperature Measurement cluster on AC endpoint (if it exists)
+                if (room_air_conditioner_endpoint_id != 0) {
+                    // Check if Temperature Measurement cluster exists on this endpoint
+                    attribute_t *temp_attr = attribute::get(room_air_conditioner_endpoint_id,
+                                                           TemperatureMeasurement::Id,
+                                                           TemperatureMeasurement::Attributes::MeasuredValue::Id);
+                    if (temp_attr) {
+                        // Get current value to initialize the correct type structure
+                        esp_matter_attr_val_t temp_val = esp_matter_invalid(NULL);
+                        attribute::get_val(temp_attr, &temp_val);
+
+                        // Convert float temperature to int16_t (multiply by 100)
+                        temp_val.val.i16 = static_cast<int16_t>(measurement.temperature_c * 100);
+
+                        // Update the attribute
+                        attribute::update(room_air_conditioner_endpoint_id,
+                                        TemperatureMeasurement::Id,
+                                        TemperatureMeasurement::Attributes::MeasuredValue::Id,
+                                        &temp_val);
+                        ESP_LOGI(TAG, "Temperature Measurement Cluster Updated to: %.2f°C", (float)temp_val.val.i16 / 100.0f);
+                        // Update display with current temperature
+                        app_driver_display_update_ac_state_with_temp(room_air_conditioner_endpoint_id, (float)temp_val.val.i16);
+                    }
+                    // Check if Humidity Measurement cluster exists on this endpoint
+                    attribute_t *hum_attr = attribute::get(room_air_conditioner_endpoint_id,
+                                                           RelativeHumidityMeasurement::Id,
+                                                           RelativeHumidityMeasurement::Attributes::MeasuredValue::Id);
+                    if (hum_attr) {
+                        // Get current value to initialize the correct type structure
+                        esp_matter_attr_val_t hum_val = esp_matter_invalid(NULL);
+                        attribute::get_val(hum_attr, &hum_val);
+
+                        // Convert float humidity to uint16_t (multiply by 100)
+                        hum_val.val.u16 = static_cast<uint16_t>(measurement.humidity_rh * 100);
+
+                        // Update the attribute
+                        attribute::update(room_air_conditioner_endpoint_id,
+                                        RelativeHumidityMeasurement::Id,
+                                        RelativeHumidityMeasurement::Attributes::MeasuredValue::Id,
+                                        &hum_val);
+                        ESP_LOGI(TAG, "Humidity Measurement Cluster Updated to: %.1f%%", (float)hum_val.val.u16 / 100.0f);
+                    }
                 }
 
                 // Update Temperature Measurement cluster on Temperature Sensor endpoint
@@ -100,17 +132,9 @@ static void sensor_reading_task(void *pvParameters)
                                     &hum_val);
                 }
 
-                // Update display with AC state including temperature from SCD40
-                if (room_air_conditioner_endpoint_id != 0) {
-                    int16_t temp_value = (int16_t)(measurement.temperature_c * 100);
-                    ESP_LOGI(TAG, "LocalTemperature: %.2f°C", temp_value / 100.0f);
+            // Update display with measured sensor data
+            app_driver_display_update_sensors(&measurement);
 
-                    // Update display with current temperature
-                    app_driver_display_update_ac_state_with_temp(room_air_conditioner_endpoint_id, temp_value);
-                }
-
-                // Update display with SCD40 sensor data
-                app_driver_display_update_sensors(&measurement);
             } else {
                 ESP_LOGE(TAG, "Failed to read SCD40 measurement: %s", esp_err_to_name(ret));
             }
@@ -153,7 +177,7 @@ static void sensor_reading_task(void *pvParameters)
                                 &hum_val);
             }
 
-                // CO2 sensor removed for testing
+            // CO2 sensor removed for testing
 
             // Update display with simulated sensor data
             app_driver_display_update_sensors(&measurement);
@@ -403,12 +427,22 @@ extern "C" void app_main()
 
     /* Add Temperature Measurement cluster for temperature reading */
     cluster::temperature_measurement::config_t temp_meas_config;
-    temp_meas_config.measured_value = 2200;  // 22°C in 0.01°C units
-    cluster_t *temp_cluster = cluster::temperature_measurement::create(endpoint, &temp_meas_config, CLUSTER_FLAG_SERVER);
-    if (temp_cluster) {
-        ESP_LOGI(TAG, "Temperature Measurement cluster added with initial value 22°C");
+    temp_meas_config.measured_value = DEFAULT_LOCAL_TEMPERATURE;  // 22°C in 0.01°C units
+    cluster_t *temp_meas_cluster = cluster::temperature_measurement::create(endpoint, &temp_meas_config, CLUSTER_FLAG_SERVER);
+    if (temp_meas_cluster) {
+        ESP_LOGI(TAG, "Temperature Measurement cluster added with initial value %d°C", DEFAULT_LOCAL_TEMPERATURE / 100.0f);
     } else {
         ESP_LOGE(TAG, "Failed to add Temperature Measurement cluster");
+    }
+
+    /* Add Relative Humidity Measurement cluster for humidity reading */
+    cluster::relative_humidity_measurement::config_t hum_meas_config;
+    hum_meas_config.measured_value = DEFAULT_RELATIVE_HUMIDITY;  // 50% in 0.01% units
+    cluster_t *hum_meas_cluster = cluster::relative_humidity_measurement::create(endpoint, &hum_meas_config, CLUSTER_FLAG_SERVER);
+    if (hum_meas_cluster) {
+        ESP_LOGI(TAG, "Relative Humidity Measurement cluster added with initial value %d%%", DEFAULT_RELATIVE_HUMIDITY / 100.0f);
+    } else {
+        ESP_LOGE(TAG, "Failed to add Relative Humidity Measurement cluster");
     }
 
     /* Initialize SCD40 sensor */
