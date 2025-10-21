@@ -338,6 +338,11 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
         /* Driver update */
         app_driver_handle_t driver_handle = (app_driver_handle_t)priv_data;
         err = app_driver_attribute_update(driver_handle, endpoint_id, cluster_id, attribute_id, val);
+    } else if (type == POST_UPDATE) {
+        /* Update display after attribute has been written to database */
+        if (endpoint_id == room_air_conditioner_endpoint_id) {
+            app_driver_display_update_ac_state(endpoint_id);
+        }
     }
 
     return err;
