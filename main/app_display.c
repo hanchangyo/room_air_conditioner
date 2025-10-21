@@ -316,70 +316,126 @@ esp_err_t app_display_update_ac_state(app_display_handle_t handle, const ac_disp
         float current_temp = state->local_temperature / 100.0f;
         float target_temp = 0;
 
-        // Determine target temperature based on system mode
+        // Temperature - current temperature
+        snprintf(line_buf, sizeof(line_buf), "Temp: %.1fC", current_temp);
+        ssd1306_draw_string(ctx->ssd1306_dev, 0, 24, (const uint8_t *)line_buf, 12, 1);
+
+        // Show setpoint(s) based on system mode
         switch (state->system_mode) {
-            case 1: // Auto mode - show cooling setpoint as primary
-                target_temp = state->cooling_setpoint / 100.0f;
+            case 1: // Auto mode - show BOTH cooling and heating setpoints on same line
+                {
+                    float cool_temp = state->cooling_setpoint / 100.0f;
+                    float heat_temp = state->heating_setpoint / 100.0f;
+                    snprintf(line_buf, sizeof(line_buf), "Set: %.1f-%.1fC", heat_temp, cool_temp);
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 36, (const uint8_t *)line_buf, 12, 1);
+
+                    // Show fan info on line 48
+                    if (state->fan_percent > 0) {
+                        if (state->fan_mode != 0) {
+                            snprintf(line_buf, sizeof(line_buf), "Fan: %s %d%%", get_fan_mode_string(state->fan_mode), state->fan_percent);
+                        } else {
+                            snprintf(line_buf, sizeof(line_buf), "Fan: ON %d%%", state->fan_percent);
+                        }
+                        ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                    } else if (state->fan_mode != 0) {
+                        snprintf(line_buf, sizeof(line_buf), "Fan: %s", get_fan_mode_string(state->fan_mode));
+                        ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                    } else {
+                        ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)"Fan: OFF", 12, 1);
+                    }
+                }
                 break;
             case 3: // Cool mode
             case 6: // Precooling
                 target_temp = state->cooling_setpoint / 100.0f;
+                snprintf(line_buf, sizeof(line_buf), "Set: %.1fC", target_temp);
+                ssd1306_draw_string(ctx->ssd1306_dev, 0, 36, (const uint8_t *)line_buf, 12, 1);
+
+                // Show fan info on line 48
+                if (state->fan_percent > 0) {
+                    if (state->fan_mode != 0) {
+                        snprintf(line_buf, sizeof(line_buf), "Fan: %s %d%%", get_fan_mode_string(state->fan_mode), state->fan_percent);
+                    } else {
+                        snprintf(line_buf, sizeof(line_buf), "Fan: ON %d%%", state->fan_percent);
+                    }
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                } else if (state->fan_mode != 0) {
+                    snprintf(line_buf, sizeof(line_buf), "Fan: %s", get_fan_mode_string(state->fan_mode));
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                } else {
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)"Fan: OFF", 12, 1);
+                }
                 break;
             case 4: // Heat mode
             case 5: // Emergency Heat
                 target_temp = state->heating_setpoint / 100.0f;
+                snprintf(line_buf, sizeof(line_buf), "Set: %.1fC", target_temp);
+                ssd1306_draw_string(ctx->ssd1306_dev, 0, 36, (const uint8_t *)line_buf, 12, 1);
+
+                // Show fan info on line 48
+                if (state->fan_percent > 0) {
+                    if (state->fan_mode != 0) {
+                        snprintf(line_buf, sizeof(line_buf), "Fan: %s %d%%", get_fan_mode_string(state->fan_mode), state->fan_percent);
+                    } else {
+                        snprintf(line_buf, sizeof(line_buf), "Fan: ON %d%%", state->fan_percent);
+                    }
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                } else if (state->fan_mode != 0) {
+                    snprintf(line_buf, sizeof(line_buf), "Fan: %s", get_fan_mode_string(state->fan_mode));
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                } else {
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)"Fan: OFF", 12, 1);
+                }
                 break;
             case 0: // Off mode
             case 7: // Fan Only mode
             case 8: // Dry mode
             case 9: // Sleep mode
-                // These modes may not use temperature setpoints
-                target_temp = 0;
+                // For modes without temperature setpoints, show mode-specific info
+                {
+                    const char* mode_info = "";
+                    switch (state->system_mode) {
+                        case 7: mode_info = "Fan Only"; break;
+                        case 8: mode_info = "Dehumidify"; break;
+                        case 9: mode_info = "Sleep Mode"; break;
+                        default: mode_info = ""; break;
+                    }
+                    if (strlen(mode_info) > 0) {
+                        ssd1306_draw_string(ctx->ssd1306_dev, 0, 36, (const uint8_t *)mode_info, 12, 1);
+                    }
+
+                    // Show fan info on line 48
+                    if (state->fan_percent > 0) {
+                        if (state->fan_mode != 0) {
+                            snprintf(line_buf, sizeof(line_buf), "Fan: %s %d%%", get_fan_mode_string(state->fan_mode), state->fan_percent);
+                        } else {
+                            snprintf(line_buf, sizeof(line_buf), "Fan: ON %d%%", state->fan_percent);
+                        }
+                        ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                    } else if (state->fan_mode != 0) {
+                        snprintf(line_buf, sizeof(line_buf), "Fan: %s", get_fan_mode_string(state->fan_mode));
+                        ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                    } else {
+                        ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)"Fan: OFF", 12, 1);
+                    }
+                }
                 break;
             default:
-                target_temp = 0;
+                // Unknown mode - show fan info
+                if (state->fan_percent > 0) {
+                    if (state->fan_mode != 0) {
+                        snprintf(line_buf, sizeof(line_buf), "Fan: %s %d%%", get_fan_mode_string(state->fan_mode), state->fan_percent);
+                    } else {
+                        snprintf(line_buf, sizeof(line_buf), "Fan: ON %d%%", state->fan_percent);
+                    }
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                } else if (state->fan_mode != 0) {
+                    snprintf(line_buf, sizeof(line_buf), "Fan: %s", get_fan_mode_string(state->fan_mode));
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
+                } else {
+                    ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)"Fan: OFF", 12, 1);
+                }
                 break;
-        }
-
-        // Temperature - moved up one row
-        snprintf(line_buf, sizeof(line_buf), "Temp: %.1fC", current_temp);
-        ssd1306_draw_string(ctx->ssd1306_dev, 0, 24, (const uint8_t *)line_buf, 12, 1);
-
-        // Target temperature - moved up one row
-        if (target_temp > 0) {
-            snprintf(line_buf, sizeof(line_buf), "Set: %.1fC", target_temp);
-            ssd1306_draw_string(ctx->ssd1306_dev, 0, 36, (const uint8_t *)line_buf, 12, 1);
-        } else {
-            // For modes without temperature setpoints, show mode-specific info
-            const char* mode_info = "";
-            switch (state->system_mode) {
-                case 7: mode_info = "Fan Only"; break;
-                case 8: mode_info = "Dehumidify"; break;
-                case 9: mode_info = "Sleep Mode"; break;
-                default: mode_info = ""; break;
-            }
-            if (strlen(mode_info) > 0) {
-                ssd1306_draw_string(ctx->ssd1306_dev, 0, 36, (const uint8_t *)mode_info, 12, 1);
-            }
-        }
-
-        // Fan information - always show at the bottom (row 48)
-        if (state->fan_percent > 0) {
-            // When fan has percentage setting, show it with appropriate mode
-            if (state->fan_mode != 0) {
-                snprintf(line_buf, sizeof(line_buf), "Fan: %s %d%%", get_fan_mode_string(state->fan_mode), state->fan_percent);
-            } else {
-                // If fan_mode is 0 but percentage > 0, show as "ON" with percentage
-                snprintf(line_buf, sizeof(line_buf), "Fan: ON %d%%", state->fan_percent);
-            }
-            ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
-        } else if (state->fan_mode != 0) {
-            // Fan mode is set but no percentage
-            snprintf(line_buf, sizeof(line_buf), "Fan: %s", get_fan_mode_string(state->fan_mode));
-            ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)line_buf, 12, 1);
-        } else {
-            // Fan is completely off
-            ssd1306_draw_string(ctx->ssd1306_dev, 0, 48, (const uint8_t *)"Fan: OFF", 12, 1);
         }
     } else {
         // When power is off, show standby message and fan status
