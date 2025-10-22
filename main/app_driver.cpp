@@ -317,13 +317,27 @@ esp_err_t app_driver_display_update_ac_state(uint16_t endpoint_id)
         }
     }
 
-    attribute_t *fan_percent_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::PercentCurrent::Id);
-    if (fan_percent_attr) {
-        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
-        if (attribute::get_val(fan_percent_attr, &val) == ESP_OK) {
-            ac_state.fan_percent = val.val.u8;
+    // Prefer PercentSetting (0x0002) if available; otherwise fall back to PercentCurrent (0x0003)
+    do {
+        attribute_t *percent_setting_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::PercentSetting::Id);
+        if (percent_setting_attr) {
+            esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+            if (attribute::get_val(percent_setting_attr, &val) == ESP_OK) {
+                // Treat 0xFF as null for uint8 nullable
+                if (val.val.u8 != 0xFF) {
+                    ac_state.fan_percent = val.val.u8;
+                    break;
+                }
+            }
         }
-    }
+        attribute_t *percent_current_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::PercentCurrent::Id);
+        if (percent_current_attr) {
+            esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+            if (attribute::get_val(percent_current_attr, &val) == ESP_OK) {
+                ac_state.fan_percent = val.val.u8;
+            }
+        }
+    } while (0);
 
     // Update display with AC state
     return app_display_update_ac_state(s_ac_display_handle, &ac_state);
@@ -389,13 +403,26 @@ esp_err_t app_driver_display_update_ac_state_with_temp(uint16_t endpoint_id, int
         }
     }
 
-    attribute_t *fan_percent_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::PercentCurrent::Id);
-    if (fan_percent_attr) {
-        esp_matter_attr_val_t val = esp_matter_invalid(NULL);
-        if (attribute::get_val(fan_percent_attr, &val) == ESP_OK) {
-            ac_state.fan_percent = val.val.u8;
+    // Prefer PercentSetting (0x0002) if available; otherwise fall back to PercentCurrent (0x0003)
+    do {
+        attribute_t *percent_setting_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::PercentSetting::Id);
+        if (percent_setting_attr) {
+            esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+            if (attribute::get_val(percent_setting_attr, &val) == ESP_OK) {
+                if (val.val.u8 != 0xFF) {
+                    ac_state.fan_percent = val.val.u8;
+                    break;
+                }
+            }
         }
-    }
+        attribute_t *percent_current_attr = attribute::get(endpoint_id, FanControl::Id, FanControl::Attributes::PercentCurrent::Id);
+        if (percent_current_attr) {
+            esp_matter_attr_val_t val = esp_matter_invalid(NULL);
+            if (attribute::get_val(percent_current_attr, &val) == ESP_OK) {
+                ac_state.fan_percent = val.val.u8;
+            }
+        }
+    } while (0);
 
     // Update display with AC state
     return app_display_update_ac_state(s_ac_display_handle, &ac_state);

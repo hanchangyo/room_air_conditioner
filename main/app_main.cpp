@@ -546,6 +546,27 @@ extern "C" void app_main()
     cluster_t *fan_control_cluster = cluster::fan_control::create(ac_endpoint, &fan_control_config, CLUSTER_FLAG_SERVER);
     if (fan_control_cluster) {
         ESP_LOGI(TAG, "Fan Control cluster added with initial value 1");
+
+        // Add multi_speed feature (SPD feature flag)
+        cluster::fan_control::feature::multi_speed::config_t multispeed_config;
+        multispeed_config.speed_max = 10;  // Maximum speed level
+        multispeed_config.speed_setting = 5;  // Initial speed setting (50% of max)
+        multispeed_config.speed_current = 5;  // Current speed (50% of max)
+
+        esp_err_t err = cluster::fan_control::feature::multi_speed::add(fan_control_cluster, &multispeed_config);
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "Multi-speed feature added to Fan Control cluster");
+        } else {
+            ESP_LOGE(TAG, "Failed to add multi-speed feature to Fan Control cluster");
+        }
+
+        // Add auto feature (AUT feature flag)
+        err = cluster::fan_control::feature::fan_auto::add(fan_control_cluster);
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "Auto feature added to Fan Control cluster");
+        } else {
+            ESP_LOGE(TAG, "Failed to add auto feature to Fan Control cluster");
+        }
     } else {
         ESP_LOGE(TAG, "Failed to add Fan Control cluster");
     }
