@@ -50,6 +50,10 @@
 /* Relative Humidity Measurement cluster defaults */
 #define DEFAULT_RELATIVE_HUMIDITY 5000  // 50% in 0.01% units
 
+// Dead front state tracking
+extern bool is_dead_front_state;
+extern bool setting_best_effort_values;
+
 typedef void *app_driver_handle_t;
 
 /** Initialize the room_air_conditioner driver

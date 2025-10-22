@@ -22,6 +22,8 @@ using namespace esp_matter;
 
 static const char *TAG = "app_driver";
 extern uint16_t room_air_conditioner_endpoint_id;
+extern bool is_dead_front_state;
+extern bool setting_best_effort_values;
 
 // Global display handle
 static app_display_handle_t s_ac_display_handle = NULL;
@@ -132,6 +134,13 @@ esp_err_t app_driver_attribute_update(app_driver_handle_t driver_handle, uint16_
 {
     esp_err_t err = ESP_OK;
     if (endpoint_id == room_air_conditioner_endpoint_id) {
+        // Check for dead front state - other clusters should return INVALID_IN_STATE
+        // But allow updates when we're setting best effort values
+        if (is_dead_front_state && !setting_best_effort_values && cluster_id != OnOff::Id) {
+            ESP_LOGW(TAG, "Device in dead front state, rejecting attribute update for cluster 0x%04x", cluster_id);
+            return ESP_ERR_INVALID_STATE; // This will be converted to INVALID_IN_STATE by Matter
+        }
+
         led_driver_handle_t handle = (led_driver_handle_t)driver_handle;
         if (cluster_id == OnOff::Id) {
             if (attribute_id == OnOff::Attributes::OnOff::Id) {

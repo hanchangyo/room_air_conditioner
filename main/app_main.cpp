@@ -43,6 +43,10 @@ uint16_t hum_meas_cluster = 0;
 
 scd40_handle_t scd40_handle = NULL;
 
+// Dead front state tracking
+bool is_dead_front_state = false;
+bool setting_best_effort_values = false;
+
 // LED identification state
 static TimerHandle_t identify_led_timer = NULL;
 static bool identify_led_state = false;
@@ -50,6 +54,7 @@ static bool identify_led_state = false;
 using namespace esp_matter;
 using namespace esp_matter::attribute;
 using namespace esp_matter::endpoint;
+using namespace esp_matter::cluster;
 using namespace chip::app::Clusters;
 
 constexpr auto k_timeout_seconds = 300;
@@ -71,7 +76,7 @@ static void sensor_reading_task(void *pvParameters)
                          measurement.temperature_c, measurement.humidity_rh, measurement.co2_ppm);
 
                 // Update Temperature Measurement cluster on AC endpoint (if it exists)
-                if (room_air_conditioner_endpoint_id != 0) {
+                if (room_air_conditioner_endpoint_id != 0 && !is_dead_front_state) {
                     // Update LocalTemperature attribute in Thermostat cluster
                     int16_t temp_celsius_x100;
                     if (ret == ESP_OK && measurement.temperature_c != 0.0) {
@@ -183,7 +188,7 @@ static void sensor_reading_task(void *pvParameters)
             }
 
                     // Update display with AC state including simulated temperature
-                    if (room_air_conditioner_endpoint_id != 0) {
+                    if (room_air_conditioner_endpoint_id != 0 && !is_dead_front_state) {
                         int16_t temp_value = (int16_t)(measurement.temperature_c * 100);
                         ESP_LOGI(TAG, "LocalTemperature (simulated): %.2f°C", temp_value / 100.0f);
 
@@ -373,6 +378,73 @@ static esp_err_t app_identification_cb(identification::callback_type_t type, uin
     return ESP_OK;
 }
 
+/* Handle dead front state changes and set best effort values */
+static void handle_dead_front_state_change(uint16_t endpoint_id, bool new_dead_front_state)
+{
+    if (is_dead_front_state == new_dead_front_state) {
+        return; // No change
+    }
+
+    ESP_LOGI(TAG, "Dead front state changing to: %s", new_dead_front_state ? "ON" : "OFF");
+
+    if (new_dead_front_state) {
+        // Set best effort values BEFORE setting dead front state to avoid rejection
+        ESP_LOGI(TAG, "Setting best effort values for dead front state");
+        setting_best_effort_values = true;
+
+        // Set LocalTemperature to null in Thermostat cluster
+        esp_matter_attr_val_t null_temp = esp_matter_nullable_int16(0);
+        null_temp.val.i16 = 0x8000; // Null value for int16
+        attribute::update(endpoint_id,
+                         Thermostat::Id,
+                         Thermostat::Attributes::LocalTemperature::Id,
+                         &null_temp);
+
+        // Set MeasuredValue to null in Temperature Measurement cluster
+        esp_matter_attr_val_t null_meas_temp = esp_matter_nullable_int16(0);
+        null_meas_temp.val.i16 = 0x8000; // Null value for int16
+        attribute::update(endpoint_id,
+                         TemperatureMeasurement::Id,
+                         TemperatureMeasurement::Attributes::MeasuredValue::Id,
+                         &null_meas_temp);
+
+        // Set MeasuredValue to null in Relative Humidity Measurement cluster
+        esp_matter_attr_val_t null_meas_hum = esp_matter_nullable_uint16(0);
+        null_meas_hum.val.u16 = 0xFFFF; // Null value for uint16
+        attribute::update(endpoint_id,
+                         RelativeHumidityMeasurement::Id,
+                         RelativeHumidityMeasurement::Attributes::MeasuredValue::Id,
+                         &null_meas_hum);
+
+        // Set Fan Control attributes to null
+        esp_matter_attr_val_t null_fan_speed = esp_matter_nullable_uint8(0);
+        null_fan_speed.val.u8 = 0xFF; // Null value for uint8
+        attribute::update(endpoint_id,
+                         FanControl::Id,
+                         FanControl::Attributes::SpeedSetting::Id,
+                         &null_fan_speed);
+
+        esp_matter_attr_val_t null_fan_percent = esp_matter_nullable_uint8(0);
+        null_fan_percent.val.u8 = 0xFF; // Null value for uint8
+        attribute::update(endpoint_id,
+                         FanControl::Id,
+                         FanControl::Attributes::PercentSetting::Id,
+                         &null_fan_percent);
+
+        ESP_LOGI(TAG, "Best effort values set for dead front state");
+        setting_best_effort_values = false;
+    }
+
+    // Now set the dead front state
+    is_dead_front_state = new_dead_front_state;
+    ESP_LOGI(TAG, "Dead front state changed to: %s", is_dead_front_state ? "ON" : "OFF");
+
+    if (!is_dead_front_state) {
+        // Restore normal operation - sensor readings will resume
+        ESP_LOGI(TAG, "Exiting dead front state, normal operation resumed");
+    }
+}
+
 // This callback is called for every attribute update. The callback implementation shall
 // handle the desired attributes and return an appropriate error code. If the attribute
 // is not of your interest, please do not return an error code and strictly return ESP_OK.
@@ -386,6 +458,15 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
         app_driver_handle_t driver_handle = (app_driver_handle_t)priv_data;
         err = app_driver_attribute_update(driver_handle, endpoint_id, cluster_id, attribute_id, val);
     } else if (type == POST_UPDATE) {
+        /* Handle dead front state changes */
+        if (endpoint_id == room_air_conditioner_endpoint_id &&
+            cluster_id == OnOff::Id &&
+            attribute_id == OnOff::Attributes::OnOff::Id) {
+            // OnOff attribute changed - check for dead front state
+            bool new_dead_front_state = !val->val.b; // Dead front when OnOff is False
+            handle_dead_front_state_change(endpoint_id, new_dead_front_state);
+        }
+
         /* Update display after attribute has been written to database */
         if (endpoint_id == room_air_conditioner_endpoint_id) {
             app_driver_display_update_ac_state(endpoint_id);
@@ -433,6 +514,19 @@ extern "C" void app_main()
 
     room_air_conditioner_endpoint_id = endpoint::get_id(ac_endpoint);
     ESP_LOGI(TAG, "Room Air Conditioner created with endpoint_id %d", room_air_conditioner_endpoint_id);
+
+    // Add DeadFrontBehavior feature to On/Off cluster
+    cluster_t *on_off_cluster = cluster::get(ac_endpoint, OnOff::Id);
+    if (on_off_cluster) {
+        esp_err_t err = cluster::on_off::feature::dead_front_behavior::add(on_off_cluster);
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "DeadFrontBehavior feature added to On/Off cluster");
+        } else {
+            ESP_LOGE(TAG, "Failed to add DeadFrontBehavior feature: 0x%02x", err);
+        }
+    } else {
+        ESP_LOGE(TAG, "Failed to get On/Off cluster");
+    }
 
     // Add LocalTemperatureCalibration attribute to Thermostat cluster
     cluster_t *thermostat_cluster = cluster::get(ac_endpoint, Thermostat::Id);
