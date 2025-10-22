@@ -67,11 +67,34 @@ static void sensor_reading_task(void *pvParameters)
             esp_err_t ret = scd40_read_measurement(scd40_handle, &measurement);
             if (ret == ESP_OK) {
 
-                ESP_LOGI(TAG, "SCD40: Temp=%.1f°C, Humidity=%.1f%%, CO2=%d ppm",
+                ESP_LOGI(TAG, "SCD40: Temp=%.2f°C, Humidity=%.2f%%, CO2=%d ppm",
                          measurement.temperature_c, measurement.humidity_rh, measurement.co2_ppm);
 
                 // Update Temperature Measurement cluster on AC endpoint (if it exists)
                 if (room_air_conditioner_endpoint_id != 0) {
+                    // Update LocalTemperature attribute in Thermostat cluster
+                    int16_t temp_celsius_x100;
+                    if (ret == ESP_OK && measurement.temperature_c != 0.0) {
+                        temp_celsius_x100 = (int16_t)(measurement.temperature_c * 100);
+                        ESP_LOGI(TAG, "Initialized LocalTemperature from sensor: %.2f°C", measurement.temperature_c);
+                    } else {
+                        // Fallback to default if sensor not ready
+                        temp_celsius_x100 = DEFAULT_LOCAL_TEMPERATURE;
+                        ESP_LOGW(TAG, "Sensor not ready, using default temperature: %.2f°C", DEFAULT_LOCAL_TEMPERATURE / 100.0f);
+                    }
+                    // Update attribute - now using ESP-Matter API since we removed MANAGED_INTERNALLY flag
+                    esp_matter_attr_val_t val = esp_matter_nullable_int16(temp_celsius_x100);
+                    esp_err_t err = esp_matter::attribute::update(room_air_conditioner_endpoint_id,
+                                                                  chip::app::Clusters::Thermostat::Id,
+                                                                  chip::app::Clusters::Thermostat::Attributes::LocalTemperature::Id,
+                                                                  &val);
+
+                    if (err == ESP_OK) {
+                        ESP_LOGI(TAG, "LocalTemperature updated: %.2f°C", temp_celsius_x100 / 100.0f);
+                    } else {
+                        ESP_LOGE(TAG, "Failed to update LocalTemperature: 0x%02x", err);
+                    }
+
                     // Check if Temperature Measurement cluster exists on this endpoint
                     attribute_t *temp_attr = attribute::get(room_air_conditioner_endpoint_id,
                                                            TemperatureMeasurement::Id,
