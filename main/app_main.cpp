@@ -13,6 +13,7 @@
 #include <esp_matter.h>
 #include <esp_matter_console.h>
 #include <esp_matter_ota.h>
+#include <esp_console.h>
 
 #include <common_macros.h>
 #include <app_priv.h>
@@ -59,6 +60,38 @@ using namespace chip::app::Clusters;
 
 constexpr auto k_timeout_seconds = 300;
 
+/* Apply LocalTemperatureCalibration to raw temperature reading
+ *
+ * @param endpoint_id Endpoint ID of the thermostat
+ * @param raw_temperature Raw temperature in 0.01°C units
+ * @return Calibrated temperature in 0.01°C units
+ */
+static int16_t apply_temperature_calibration(uint16_t endpoint_id, int16_t raw_temperature)
+{
+    // Get LocalTemperatureCalibration attribute
+    attribute_t *calibration_attr = attribute::get(endpoint_id,
+                                                   Thermostat::Id,
+                                                   Thermostat::Attributes::LocalTemperatureCalibration::Id);
+    if (calibration_attr) {
+        esp_matter_attr_val_t calibration_val = esp_matter_invalid(NULL);
+        if (attribute::get_val(calibration_attr, &calibration_val) == ESP_OK) {
+            int8_t calibration = calibration_val.val.i8;  // Calibration in 0.1°C units
+
+            // Apply calibration: calibrated = raw + (calibration * 10)
+            // calibration is in 0.1°C units, so multiply by 10 to convert to 0.01°C units
+            int16_t calibrated_temperature = raw_temperature + (calibration * 10);
+
+            ESP_LOGD(TAG, "Applied calibration: raw=%.2f°C, calibration=%.1f°C, result=%.2f°C",
+                    raw_temperature / 100.0f, calibration / 10.0f, calibrated_temperature / 100.0f);
+
+            return calibrated_temperature;
+        }
+    }
+
+    // No calibration available, return raw temperature
+    return raw_temperature;
+}
+
 /* Sensor reading task */
 static void sensor_reading_task(void *pvParameters)
 {
@@ -78,24 +111,29 @@ static void sensor_reading_task(void *pvParameters)
                 // Update Temperature Measurement cluster on AC endpoint (if it exists)
                 if (room_air_conditioner_endpoint_id != 0 && !is_dead_front_state) {
                     // Update LocalTemperature attribute in Thermostat cluster
-                    int16_t temp_celsius_x100;
+                    int16_t raw_temp_celsius_x100;
                     if (ret == ESP_OK && measurement.temperature_c != 0.0) {
-                        temp_celsius_x100 = (int16_t)(measurement.temperature_c * 100);
-                        ESP_LOGI(TAG, "Initialized LocalTemperature from sensor: %.2f°C", measurement.temperature_c);
+                        raw_temp_celsius_x100 = (int16_t)(measurement.temperature_c * 100);
+                        ESP_LOGI(TAG, "Raw temperature from sensor: %.2f°C", measurement.temperature_c);
                     } else {
                         // Fallback to default if sensor not ready
-                        temp_celsius_x100 = DEFAULT_LOCAL_TEMPERATURE;
+                        raw_temp_celsius_x100 = DEFAULT_LOCAL_TEMPERATURE;
                         ESP_LOGW(TAG, "Sensor not ready, using default temperature: %.2f°C", DEFAULT_LOCAL_TEMPERATURE / 100.0f);
                     }
+
+                    // Apply LocalTemperatureCalibration
+                    int16_t calibrated_temp_celsius_x100 = apply_temperature_calibration(room_air_conditioner_endpoint_id, raw_temp_celsius_x100);
+
                     // Update attribute - now using ESP-Matter API since we removed MANAGED_INTERNALLY flag
-                    esp_matter_attr_val_t val = esp_matter_nullable_int16(temp_celsius_x100);
+                    esp_matter_attr_val_t val = esp_matter_nullable_int16(calibrated_temp_celsius_x100);
                     esp_err_t err = esp_matter::attribute::update(room_air_conditioner_endpoint_id,
                                                                   chip::app::Clusters::Thermostat::Id,
                                                                   chip::app::Clusters::Thermostat::Attributes::LocalTemperature::Id,
                                                                   &val);
 
                     if (err == ESP_OK) {
-                        ESP_LOGI(TAG, "LocalTemperature updated: %.2f°C", temp_celsius_x100 / 100.0f);
+                        ESP_LOGI(TAG, "LocalTemperature updated: %.2f°C (raw: %.2f°C)",
+                                calibrated_temp_celsius_x100 / 100.0f, raw_temp_celsius_x100 / 100.0f);
                     } else {
                         ESP_LOGE(TAG, "Failed to update LocalTemperature: 0x%02x", err);
                     }
@@ -109,8 +147,8 @@ static void sensor_reading_task(void *pvParameters)
                         esp_matter_attr_val_t temp_val = esp_matter_invalid(NULL);
                         attribute::get_val(temp_attr, &temp_val);
 
-                        // Convert float temperature to int16_t (multiply by 100)
-                        temp_val.val.i16 = static_cast<int16_t>(measurement.temperature_c * 100);
+                        // Use the same calibrated temperature as LocalTemperature
+                        temp_val.val.i16 = calibrated_temp_celsius_x100;
 
                         // Update the attribute
                         attribute::update(room_air_conditioner_endpoint_id,
@@ -189,11 +227,16 @@ static void sensor_reading_task(void *pvParameters)
 
                     // Update display with AC state including simulated temperature
                     if (room_air_conditioner_endpoint_id != 0 && !is_dead_front_state) {
-                        int16_t temp_value = (int16_t)(measurement.temperature_c * 100);
-                        ESP_LOGI(TAG, "LocalTemperature (simulated): %.2f°C", temp_value / 100.0f);
+                        int16_t raw_temp_value = (int16_t)(measurement.temperature_c * 100);
+
+                        // Apply LocalTemperatureCalibration to simulated data too
+                        int16_t calibrated_temp_value = apply_temperature_calibration(room_air_conditioner_endpoint_id, raw_temp_value);
+
+                        ESP_LOGI(TAG, "LocalTemperature (simulated): %.2f°C (raw: %.2f°C)",
+                                calibrated_temp_value / 100.0f, raw_temp_value / 100.0f);
 
                         // Update display with current temperature
-                        app_driver_display_update_ac_state_with_temp(room_air_conditioner_endpoint_id, temp_value);
+                        app_driver_display_update_ac_state_with_temp(room_air_conditioner_endpoint_id, calibrated_temp_value);
                     }
 
             // Update Humidity sensor attribute
@@ -532,8 +575,8 @@ extern "C" void app_main()
     cluster_t *thermostat_cluster = cluster::get(ac_endpoint, Thermostat::Id);
     if (thermostat_cluster) {
         // Set calibration to +1.0°C (value 10 = 1.0°C in 0.1°C units)
-        cluster::thermostat::attribute::create_local_temperature_calibration(thermostat_cluster, 10);
-        ESP_LOGI(TAG, "LocalTemperatureCalibration set to +1.0°C");
+        cluster::thermostat::attribute::create_local_temperature_calibration(thermostat_cluster, DEFAULT_LOCAL_TEMPERATURE_CALIBRATION);
+        ESP_LOGI(TAG, "LocalTemperatureCalibration set to %.1f°C", DEFAULT_LOCAL_TEMPERATURE_CALIBRATION / 10.0f);
     }
 
     // Add fan control cluster
