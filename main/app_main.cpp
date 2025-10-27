@@ -488,6 +488,178 @@ static void handle_dead_front_state_change(uint16_t endpoint_id, bool new_dead_f
     }
 }
 
+// Fan control mapping functions according to Matter specification
+static uint8_t percent_to_fan_mode(uint8_t percent)
+{
+    // Mapping according to specification: Off(0), Low(1-33), Medium(34-66), High(67-100)
+    if (percent == 0) return 0;  // Off
+    if (percent >= 1 && percent <= 33) return 1;  // Low
+    if (percent >= 34 && percent <= 66) return 2;  // Medium
+    if (percent >= 67 && percent <= 100) return 3;  // High
+    return 0;  // Default to Off for invalid values
+}
+
+static uint8_t fan_mode_to_percent_range(uint8_t fan_mode)
+{
+    // Return middle value of the range for each fan mode
+    switch (fan_mode) {
+        case 0: return 0;    // Off
+        case 1: return 17;   // Low (middle of 1-33)
+        case 2: return 50;   // Medium (middle of 34-66)
+        case 3: return 84;   // High (middle of 67-100)
+        case 5: return 0xFF; // Auto (null value)
+        default: return 0;   // Default to Off
+    }
+}
+
+static uint8_t speed_to_percent(uint8_t speed, uint8_t speed_max)
+{
+    // Formula: percent = floor(speed / SpeedMax * 100)
+    if (speed_max == 0) return 0;
+    return (uint8_t)((speed * 100) / speed_max);
+}
+
+static uint8_t percent_to_speed(uint8_t percent, uint8_t speed_max)
+{
+    // Formula: speed = ceil(SpeedMax * (percent * 0.01))
+    if (percent == 0) return 0;
+    return (uint8_t)((percent * speed_max + 99) / 100);  // Ceiling division
+}
+
+static esp_err_t handle_fan_mode_update(uint16_t endpoint_id, esp_matter_attr_val_t *val)
+{
+    uint8_t fan_mode = val->val.u8;
+    ESP_LOGI(TAG, "Fan mode changed to: %d", fan_mode);
+
+    // Get fan control cluster
+    cluster_t *fan_cluster = cluster::get(endpoint::get(endpoint_id), FanControl::Id);
+    if (!fan_cluster) {
+        ESP_LOGE(TAG, "Failed to get fan control cluster");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_matter_attr_val_t new_val = esp_matter_invalid(NULL);
+
+    switch (fan_mode) {
+        case 0: // Off
+            // Set PercentSetting and SpeedSetting to 0
+            new_val = esp_matter_nullable_uint8((uint8_t)0);
+            attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::PercentSetting::Id, &new_val);
+            new_val = esp_matter_uint8(0);
+            attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::PercentCurrent::Id, &new_val);
+
+            new_val = esp_matter_nullable_uint8((uint8_t)0);
+            attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::SpeedSetting::Id, &new_val);
+            new_val = esp_matter_uint8(0);
+            attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::SpeedCurrent::Id, &new_val);
+            break;
+
+        case 5: // Auto
+            // Set PercentSetting and SpeedSetting to null
+            new_val = esp_matter_nullable_uint8(0);
+            new_val.val.u8 = 0xFF; // Null value
+            attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::PercentSetting::Id, &new_val);
+            attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::SpeedSetting::Id, &new_val);
+            break;
+
+        case 1: // Low
+        case 2: // Medium
+        case 3: // High
+            {
+                // Set PercentSetting to appropriate range
+                uint8_t percent = fan_mode_to_percent_range(fan_mode);
+                new_val = esp_matter_nullable_uint8(percent);
+                attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::PercentSetting::Id, &new_val);
+
+                // Set SpeedSetting based on percent
+                uint8_t speed = percent_to_speed(percent, 10); // SpeedMax = 10
+                new_val = esp_matter_nullable_uint8(speed);
+                attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::SpeedSetting::Id, &new_val);
+            }
+            break;
+
+        case 4: // On - map to High
+            val->val.u8 = 3; // High
+            return handle_fan_mode_update(endpoint_id, val);
+
+        default:
+            ESP_LOGW(TAG, "Unsupported fan mode: %d", fan_mode);
+            return ESP_ERR_INVALID_ARG;
+    }
+
+    return ESP_OK;
+}
+
+static esp_err_t handle_percent_setting_update(uint16_t endpoint_id, esp_matter_attr_val_t *val)
+{
+    uint8_t percent = val->val.u8;
+
+    // Check if value is null (0xFF) - in Auto mode, PercentSetting is null
+    if (percent == 0xFF) {
+        ESP_LOGI(TAG, "Percent setting set to null (Auto mode)");
+        // Don't update FanMode in Auto mode - it stays as Auto
+        return ESP_OK;
+    }
+
+    ESP_LOGI(TAG, "Percent setting changed to: %d%%", percent);
+
+    // Map percent to fan mode
+    uint8_t fan_mode = percent_to_fan_mode(percent);
+
+    // Update fan mode (FanMode is an enum8, not uint8)
+    esp_matter_attr_val_t new_val = esp_matter_enum8(fan_mode);
+    esp_err_t err = attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::FanMode::Id, &new_val);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to update fan mode: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    // Update speed setting based on percent
+    uint8_t speed = percent_to_speed(percent, 10); // SpeedMax = 10
+    new_val = esp_matter_nullable_uint8(speed);
+    err = attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::SpeedSetting::Id, &new_val);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to update speed setting: %s", esp_err_to_name(err));
+    }
+
+    return err;
+}
+
+static esp_err_t handle_speed_setting_update(uint16_t endpoint_id, esp_matter_attr_val_t *val)
+{
+    uint8_t speed = val->val.u8;
+
+    // Check if value is null (0xFF) - in Auto mode, SpeedSetting is null
+    if (speed == 0xFF) {
+        ESP_LOGI(TAG, "Speed setting set to null (Auto mode)");
+        // Don't update FanMode in Auto mode - it stays as Auto
+        return ESP_OK;
+    }
+
+    ESP_LOGI(TAG, "Speed setting changed to: %d", speed);
+
+    // Convert speed to percent
+    uint8_t percent = speed_to_percent(speed, 10); // SpeedMax = 10
+
+    // Update percent setting
+    esp_matter_attr_val_t new_val = esp_matter_nullable_uint8(percent);
+    esp_err_t err = attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::PercentSetting::Id, &new_val);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to update percent setting: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    // Map percent to fan mode (FanMode is an enum8, not uint8)
+    uint8_t fan_mode = percent_to_fan_mode(percent);
+    new_val = esp_matter_enum8(fan_mode);
+    err = attribute::update(endpoint_id, FanControl::Id, FanControl::Attributes::FanMode::Id, &new_val);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to update fan mode: %s", esp_err_to_name(err));
+    }
+
+    return err;
+}
+
 // This callback is called for every attribute update. The callback implementation shall
 // handle the desired attributes and return an appropriate error code. If the attribute
 // is not of your interest, please do not return an error code and strictly return ESP_OK.
@@ -513,6 +685,23 @@ static esp_err_t app_attribute_update_cb(attribute::callback_type_t type, uint16
         /* Update display after attribute has been written to database */
         if (endpoint_id == room_air_conditioner_endpoint_id) {
             app_driver_display_update_ac_state(endpoint_id);
+        }
+        /* Handle fan control attribute updates with proper constraints */
+        if (endpoint_id == room_air_conditioner_endpoint_id && cluster_id == FanControl::Id) {
+            switch (attribute_id) {
+                case FanControl::Attributes::FanMode::Id:
+                    err = handle_fan_mode_update(endpoint_id, val);
+                    break;
+                case FanControl::Attributes::PercentSetting::Id:
+                    err = handle_percent_setting_update(endpoint_id, val);
+                    break;
+                case FanControl::Attributes::SpeedSetting::Id:
+                    err = handle_speed_setting_update(endpoint_id, val);
+                    break;
+                default:
+                    // Other fan control attributes - no special handling needed
+                    break;
+            }
         }
     }
 
@@ -579,22 +768,22 @@ extern "C" void app_main()
         ESP_LOGI(TAG, "LocalTemperatureCalibration set to %.1f°C", DEFAULT_LOCAL_TEMPERATURE_CALIBRATION / 10.0f);
     }
 
-    // Add fan control cluster
+    // Add fan control cluster with proper constraints
     cluster::fan_control::config_t fan_control_config;
     fan_control_config.fan_mode = 0;  // 0 = Off
-    fan_control_config.fan_mode_sequence = 2;  // 2 = OffLowMedHighAuto
-    fan_control_config.percent_setting = 50;  // 50%
-    fan_control_config.percent_current = 50;  // 50%
+    fan_control_config.fan_mode_sequence = 2;  // 2 = OffLowMedHighAuto (supports Low, Medium, High, Auto)
+    fan_control_config.percent_setting = (uint8_t)0;  // Start with 0% (Off)
+    fan_control_config.percent_current = 0;  // Start with 0% (Off)
 
     cluster_t *fan_control_cluster = cluster::fan_control::create(ac_endpoint, &fan_control_config, CLUSTER_FLAG_SERVER);
     if (fan_control_cluster) {
-        ESP_LOGI(TAG, "Fan Control cluster added with initial value 1");
+        ESP_LOGI(TAG, "Fan Control cluster added with proper constraints");
 
         // Add multi_speed feature (SPD feature flag)
         cluster::fan_control::feature::multi_speed::config_t multispeed_config;
-        multispeed_config.speed_max = 10;  // Maximum speed level
-        multispeed_config.speed_setting = 5;  // Initial speed setting (50% of max)
-        multispeed_config.speed_current = 5;  // Current speed (50% of max)
+        multispeed_config.speed_max = 10;  // Maximum speed level (0-10)
+        multispeed_config.speed_setting = (uint8_t)0;  // Initial speed setting (Off)
+        multispeed_config.speed_current = 0;  // Current speed (Off)
 
         esp_err_t err = cluster::fan_control::feature::multi_speed::add(fan_control_cluster, &multispeed_config);
         if (err == ESP_OK) {
